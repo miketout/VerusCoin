@@ -106,6 +106,14 @@ static const unsigned int MAX_HEADERS_RESULTS = 160;
  *  degree of disordering of blocks on disk (which make reindexing and in the future perhaps pruning
  *  harder). We'll probably want to make this a per-peer adaptive value at some point. */
 static const unsigned int BLOCK_DOWNLOAD_WINDOW = 1024;
+
+/** Entries within this many blocks of the tip, either side, keep their whole solution in the fixed map */
+static const int32_t BLOCK_SOLUTION_KEEP_DEPTH = 2 * BLOCK_DOWNLOAD_WINDOW;
+/** Above this many bytes of solutions waiting for their block index record, the record write is not left to its timer */
+static const size_t MAX_PINNED_SOLUTION_BYTES = 64 * 1024 * 1024;
+/** Default number of whole solutions kept after being read back from disk (-blocksolutioncache) */
+static const int DEFAULT_BLOCK_SOLUTION_CACHE = 4096;
+
 /** Time to wait (in seconds) between writing blocks/block index to disk. */
 static const unsigned int DATABASE_WRITE_INTERVAL = 15 * 60;
 /** Time to wait (in seconds) between flushing chainstate to disk. */
@@ -524,6 +532,9 @@ bool ReadBlockFromDisk(int32_t height, CBlock& block, const CDiskBlockPos& pos, 
 bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const Consensus::Params& consensusParams, bool checkPOW);
 bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const Consensus::Params& consensusParams);
 
+void PinBlockSolution(const uint256 &hash, const std::vector<unsigned char> &solution);
+bool GetPinnedBlockSolution(const uint256 &hash, std::vector<unsigned char> &solution);
+
 /** Functions for validating blocks and updating the block tree */
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
@@ -623,6 +634,7 @@ CMutableTransaction CreateNewContextualCMutableTransaction(const Consensus::Para
 bool IsBlockBoundTransaction(const CTransaction &tx, const uint256 &cbHash);
 
 extern LRUCache<std::pair<uint256, uint32_t>, std::tuple<uint256, CInputDescriptor, CReserveTransfer>> reserveTransferCache;
+extern LRUCache<uint256, std::vector<unsigned char>> blockSolutionCache;
 
 /**
  * Sets the premine from chain definition

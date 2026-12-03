@@ -2194,7 +2194,7 @@ CBlockTemplate* CreateNewBlock(const CChainParams& chainparams, const std::vecto
             int32_t ruleVersion = CConstVerusSolutionVector::activationHeight.RuleVersion(nHeight,
                                                                                          pblock->nTime,
                                                                                          pTip->nTime,
-                                                                                         CConstVerusSolutionVector::Version(pTip->nSolution.nSolution()));
+                                                                                         pTip->SolutionVersion());
             bool versionRaised = false;
             for (auto &oneStart : CConstVerusSolutionVector::activationHeight.timeStarts)
             {

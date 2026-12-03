@@ -119,10 +119,9 @@ UniValue blockheaderToJSON(const CBlockIndex* blockindex)
         return(result);
     }
     result.push_back(Pair("hash", blockindex->GetBlockHash().GetHex()));
-    result.push_back(Pair("calchash", blockindex->GetBlockHeader().GetHash().GetHex()));
-    int confirmations = -1;
-
     CBlockHeader block = blockindex->GetBlockHeader();
+    result.push_back(Pair("calchash", block.GetHash().GetHex()));
+    int confirmations = -1;
 
     if (block.IsVerusPOSBlock())
     {
@@ -150,7 +149,7 @@ UniValue blockheaderToJSON(const CBlockIndex* blockindex)
     result.push_back(Pair("finalsaplingroot", blockindex->hashFinalSaplingRoot.GetHex()));
     result.push_back(Pair("time", (int64_t)blockindex->nTime));
     result.push_back(Pair("nonce", blockindex->nNonce.GetHex()));
-    result.push_back(Pair("solution", HexStr(blockindex->nSolution.nSolution())));
+    result.push_back(Pair("solution", HexStr(block.nSolution)));
     result.push_back(Pair("bits", strprintf("%08x", blockindex->nBits)));
     result.push_back(Pair("difficulty", GetDifficulty(blockindex)));
     result.push_back(Pair("chainwork", blockindex->chainPower.chainWork.GetHex()));

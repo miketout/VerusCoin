@@ -279,6 +279,10 @@ bool CCoinsViewDB::GetStats(CCoinsStats &stats) const {
     return true;
 }
 
+bool CBlockTreeDB::ReadBlockIndex(const uint256 &hash, CDiskBlockIndex &diskindex) {
+    return Read(make_pair(DB_BLOCK_INDEX, hash), diskindex);
+}
+
 bool CBlockTreeDB::WriteBatchSync(const std::vector<std::pair<int, const CBlockFileInfo*> >& fileInfo, int nLastFile, const std::vector<const CBlockIndex*>& blockinfo) {
     CDBBatch batch(*this);
     for (std::vector<std::pair<int, const CBlockFileInfo*> >::const_iterator it=fileInfo.begin(); it != fileInfo.end(); it++) {
@@ -286,7 +290,31 @@ bool CBlockTreeDB::WriteBatchSync(const std::vector<std::pair<int, const CBlockF
     }
     batch.Write(DB_LAST_BLOCK, nLastFile);
     for (std::vector<const CBlockIndex*>::const_iterator it=blockinfo.begin(); it != blockinfo.end(); it++) {
-        batch.Write(make_pair(DB_BLOCK_INDEX, (*it)->GetBlockHash()), CDiskBlockIndex(*it));
+        CDiskBlockIndex diskIndex(*it);
+        if (!diskIndex.nSolution.IsWhole())
+        {
+            // the entry holds only the solution's prefix. the whole solution is in the fixed map until this entry's
+            // record has been written, and in the record being replaced after that
+            std::vector<unsigned char> solution;
+            if (GetPinnedBlockSolution((*it)->GetBlockHash(), solution))
+            {
+                diskIndex.nSolution = solution;
+            }
+            else
+            {
+                CDiskBlockIndex stored;
+                if (!ReadBlockIndex((*it)->GetBlockHash(), stored) || !stored.nSolution.IsWhole())
+                {
+                    return error("%s: no stored solution for block index entry %s", __func__, (*it)->GetBlockHash().GetHex());
+                }
+                diskIndex.nSolution = stored.nSolution;
+            }
+            if (diskIndex.nSolution.size() != (*it)->nSolution.size() || diskIndex.nSolution.Prefix() != (*it)->nSolution.Prefix())
+            {
+                return error("%s: stored solution does not match block index entry %s", __func__, (*it)->GetBlockHash().GetHex());
+            }
+        }
+        batch.Write(make_pair(DB_BLOCK_INDEX, (*it)->GetBlockHash()), diskIndex);
     }
     return WriteBatch(batch, true);
 }
@@ -2764,7 +2792,7 @@ bool CBlockTreeDB::LoadBlockIndexGuts(std::function<CBlockIndex*(const uint256&)
                     printf("VerusHash 2.0 block header: %s\n", diskindex.ToString().c_str());
                 }
 #endif
-                CBlockIndex* pindexNew    = insertBlockIndex(diskindex.GetBlockHash());
+                CBlockIndex* pindexNew    = insertBlockIndex(key.second);
                 pindexNew->pprev          = insertBlockIndex(diskindex.hashPrev);
                 pindexNew->SetHeight(diskindex.GetHeight());
                 pindexNew->nFile          = diskindex.nFile;
@@ -2778,26 +2806,24 @@ bool CBlockTreeDB::LoadBlockIndexGuts(std::function<CBlockIndex*(const uint256&)
                 pindexNew->nBits          = diskindex.nBits;
                 pindexNew->nNonce         = diskindex.nNonce;
                 pindexNew->nSolution      = diskindex.nSolution;
+                pindexNew->nSolution.KeepPrefixOnly();
+                pindexNew->statusFlags    |= CBlockIndex::SOLUTION_STORED;
                 pindexNew->nStatus        = diskindex.nStatus;
                 pindexNew->nCachedBranchId = diskindex.nCachedBranchId;
                 pindexNew->nTx            = diskindex.nTx;
                 pindexNew->nSproutValue   = diskindex.nSproutValue;
                 pindexNew->nSaplingValue  = diskindex.nSaplingValue;
 
-                // Consistency checks
-                auto header = pindexNew->GetBlockHeader();
-                uint256 hash = header.GetHash();
-                if (diskindex.hashPrev.IsNull() && hash != Params().consensus.hashGenesisBlock)
+                // the record's key is the block hash. hashing every header again is left to -checkblockindex; a
+                // header read back later is always checked against its entry's hash
+                if (diskindex.hashPrev.IsNull() && key.second != Params().consensus.hashGenesisBlock)
                 {
                     return error("LoadBlockIndex(): prior block hash NULL on non-genesis block: %s\n", diskindex.ToString());
                 }
 
-                if (hash != pindexNew->GetBlockHash())
+                if (fCheckBlockIndex && diskindex.GetBlockHash() != key.second)
                 {
-                    printf("Error -- hashes don't match.\nheader.GetHash: %s\nGetBlockHash(): %s\non disk: %s\nin memory: %s\n",
-                           hash.GetHex().c_str(), pindexNew->GetBlockHash().GetHex().c_str(), diskindex.ToString().c_str(),  pindexNew->ToString().c_str());
-                    return error("LoadBlockIndex(): block header inconsistency detected: on-disk = %s, in-memory = %s",
-                                 diskindex.ToString(),  pindexNew->ToString());
+                    return error("LoadBlockIndex(): block header inconsistency detected: record %s under key %s", diskindex.ToString(), key.second.GetHex());
                 }
 
                 pcursor->Next();

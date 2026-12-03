@@ -3213,7 +3213,13 @@ std::vector<unsigned char> CreatePoSBlockProof(ChainMerkleMountainView &mmrView,
             LogPrintf("%s: ERROR: could not create block proof for block %u\n", __func__, sourceBlockNum);
             return emptyVec;
         }
-        headerStream << CBlockHeaderProof(blockHeaderProof1, chainActive[pastBlockHeight1]->GetBlockHeader());
+        CBlockHeader entropyHeader1 = chainActive[pastBlockHeight1]->GetBlockHeader();
+        if (entropyHeader1.IsNull())
+        {
+            LogPrintf("%s: ERROR: could not read header of block %u for entropy component 1\n", __func__, pastBlockHeight1);
+            return emptyVec;
+        }
+        headerStream << CBlockHeaderProof(blockHeaderProof1, entropyHeader1);
     }
 
     if (posSourceInfo)
@@ -3235,7 +3241,13 @@ std::vector<unsigned char> CreatePoSBlockProof(ChainMerkleMountainView &mmrView,
             chainActive.GetBlockProof(mmrView, blockHeaderProof2, pastBlockHeight2); // repeat for debugging
             return emptyVec;
         }
-        headerStream << CBlockHeaderProof(blockHeaderProof2, chainActive[pastBlockHeight2]->GetBlockHeader());
+        CBlockHeader entropyHeader2 = chainActive[pastBlockHeight2]->GetBlockHeader();
+        if (entropyHeader2.IsNull())
+        {
+            LogPrintf("%s: ERROR: could not read header of block %u for entropy component 2\n", __func__, pastBlockHeight2);
+            return emptyVec;
+        }
+        headerStream << CBlockHeaderProof(blockHeaderProof2, entropyHeader2);
     }
     return std::vector<unsigned char>(headerStream.begin(), headerStream.end());
 }
@@ -5998,7 +6010,7 @@ bool ProvePosBlock(uint32_t lastProofRootHeight, const CBlockIndex *pindex, CNot
     }
 
     uint32_t heightAfterFirstEntropy = firstHeight + 1;
-    if (!(CConstVerusSolutionVector::Version(chainActive[heightAfterFirstEntropy]->nSolution.nSolution()) >= CActivationHeight::ACTIVATE_PBAAS))
+    if (!(chainActive[heightAfterFirstEntropy]->SolutionVersion() >= CActivationHeight::ACTIVATE_PBAAS))
     {
         heightAfterFirstEntropy++;
     }
@@ -6029,8 +6041,8 @@ bool ProvePosBlock(uint32_t lastProofRootHeight, const CBlockIndex *pindex, CNot
         LogPrintf("%s: afterEntropyProof.CheckBlockPreHeader(proofPreHeader): %s\n", __func__, afterEntropyProof.CheckBlockPreHeader(proofPreHeader).GetHex().c_str());
         LogPrintf("%s: afterEntropyProof.CheckBlockPreHeader(proofPreHeader, false): %s\n", __func__, afterEntropyProof.CheckBlockPreHeader(proofPreHeader, false).GetHex().c_str());
         LogPrintf("proofPreHeader: %s\n", proofPreHeader.ToUniValue().write(1,2).c_str());
-        LogPrintf("prevMMRRoot: %s\n", pindex->GetBlockHeader().GetPrevMMRRoot().GetHex().c_str());
-        LogPrintf("proofroot at height %u: %s\n", preHeaderProofHeight, pindex->GetBlockHeader().GetPrevMMRRoot().GetHex().c_str());
+        LogPrintf("prevMMRRoot: %s\n", pindex->GetBlockHeaderPrefix().GetPrevMMRRoot().GetHex().c_str());
+        LogPrintf("proofroot at height %u: %s\n", preHeaderProofHeight, pindex->GetBlockHeaderPrefix().GetPrevMMRRoot().GetHex().c_str());
     }
     if (!afterEntropyProof.IsValid())
     {

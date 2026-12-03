@@ -2314,7 +2314,13 @@ bool CWallet::VerusSelectStakeOutput(CBlock *pBlock, arith_uint256 &hashResult, 
                         LogPrintf("%s: ERROR: could not create block proof for block %u\n", __func__, srcIndex);
                         return false;
                     }
-                    headerStream << CBlockHeaderProof(blockHeaderProof1, chainActive[proveBlockHeight]->GetBlockHeader());
+                    CBlockHeader entropyHeader1 = chainActive[proveBlockHeight]->GetBlockHeader();
+                    if (entropyHeader1.IsNull())
+                    {
+                        LogPrintf("%s: ERROR: could not read header of block %u for entropy component 1\n", __func__, proveBlockHeight);
+                        return false;
+                    }
+                    headerStream << CBlockHeaderProof(blockHeaderProof1, entropyHeader1);
                 }
 
                 if (posSourceInfo)
@@ -2336,7 +2342,13 @@ bool CWallet::VerusSelectStakeOutput(CBlock *pBlock, arith_uint256 &hashResult, 
                         chainActive.GetBlockProof(mmrView, blockHeaderProof2, secondBlockHeight); // repeat for debugging
                         return false;
                     }
-                    headerStream << CBlockHeaderProof(blockHeaderProof2, chainActive[secondBlockHeight]->GetBlockHeader());
+                    CBlockHeader entropyHeader2 = chainActive[secondBlockHeight]->GetBlockHeader();
+                    if (entropyHeader2.IsNull())
+                    {
+                        LogPrintf("%s: ERROR: could not read header of block %u for entropy component 2\n", __func__, secondBlockHeight);
+                        return false;
+                    }
+                    headerStream << CBlockHeaderProof(blockHeaderProof2, entropyHeader2);
                 }
 
                 std::vector<unsigned char> stx(headerStream.begin(), headerStream.end());
