@@ -5077,6 +5077,12 @@ bool PrecheckCurrencyDefinition(const CTransaction &tx, int32_t outNum, CValidat
                     return state.Error("Identity not set for tokenized control when defining NFT token or tokenized control currency");
                 }
 
+                // every currency, including a tokenized control currency, is defined on the system its identity is homed to
+                if (newIdentity.systemID != ASSETCHAINS_CHAINID)
+                {
+                    return state.Error("A currency must be defined on the system of its identity");
+                }
+
                 if (newIdentity.parent != ASSETCHAINS_CHAINID &&
                     !isNFTMappedCurrency &&
                     !(parentCurrency.IsGateway() && parentCurrency.launchSystemID == ASSETCHAINS_CHAINID && !parentCurrency.IsNameController()))
@@ -5249,8 +5255,7 @@ bool IsValidExportCurrency(const CCurrencyDefinition &systemDest, const uint160 
         }
 
         if (BaseBridgeCurrencies(systemDest, height, false).count(exportCurrencyID) ||
-            (!IsAfterSecondBridgeCleanupWindowStarts(chainActive.ChainTimeAtOrBefore(height - 1)) &&
-             ConnectedChains.IsValidCurrencyDefinitionImport(systemDest, ConnectedChains.ThisChain(), exportCurrency, height)))
+            ConnectedChains.IsValidCurrencyDefinitionImport(systemDest, ConnectedChains.ThisChain(), exportCurrency, height))
         {
             return true;
         }

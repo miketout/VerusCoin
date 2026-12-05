@@ -8283,7 +8283,7 @@ int64_t CCostBasisTracker::WeightedAverageCostBasis(const uint160 &currencyID, u
     for (auto oneIter = startIter; oneIter != endIter && curBlockTime >= std::get<1>(oneIter->first); oneIter++)
     {
         totalWeight += oneIter->second;
-        totalOfCostBases += std::get<2>(oneIter->first);
+        totalOfCostBases += arith_uint256((uint64_t)std::get<2>(oneIter->first)) * arith_uint256((uint64_t)oneIter->second);
     }
     return totalWeight == 0 ? 0 : (totalOfCostBases / totalWeight).GetLow64();
 }

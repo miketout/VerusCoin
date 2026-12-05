@@ -1651,11 +1651,9 @@ UniValue CBlockTreeDB::GenerateAdjustmentTransactions(const CCurrencyValueMap &c
         return result;
     }
 
-    // now, go through all bridges to PBaaS chains and reduce the balance of the affected currencies in the bridge
-    // in order to do so, a transaction will be made to release the amount to burn directly from the bridge to the
-    // adjustment ID for Verus, since right now, all adjustment currencies are on Verus. If adjustment currencies
-    // were on other chains, the transactions would need to be sent to that chain from the chain holding it in order
-    // to release it from the bridge deposits.
+    // now, go through the deposits this chain holds for each other PBaaS chain and reduce the affected currencies.
+    // for each chain, a transaction is made for that chain that sends to this one and releases the amount to burn
+    // from the deposits to this chain's adjustment ID
 
     std::vector<std::pair<std::pair<CUTXORef, std::vector<CNodeData>>, CCurrencyDefinition>> pbaasChains;
     GetCurrencyDefinitions(ASSETCHAINS_CHAINID,
@@ -1699,7 +1697,7 @@ UniValue CBlockTreeDB::GenerateAdjustmentTransactions(const CCurrencyValueMap &c
             cp = CCinit(&CC, EVAL_RESERVE_TRANSFER);
             CPubKey pk = CPubKey(ParseHex(CC.CChexstr));
 
-            CTransferDestination dest = DestinationToTransferDestination(adjustingDestinations[VERUS_CHAINID]);
+            CTransferDestination dest = DestinationToTransferDestination(adjustingDestinations[ASSETCHAINS_CHAINID]);
 
             CReserveTransfer rt1 = CReserveTransfer(flags,
                                                     oneCurReduction.first,
