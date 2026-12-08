@@ -1678,14 +1678,50 @@ UniValue CBlockTreeDB::GenerateAdjustmentTransactions(const CCurrencyValueMap &c
         CCurrencyValueMap oneChainAdjustments = allCurrenciesToAdjust.IntersectingValues(oneChainDeposits);
         CCurrencyValueMap oneChainResults = oneChainDeposits;
 
+        // a basket on the other chain with preservesupply keeps the preserved share of each reserve out of its cut, so that
+        // chain holds that much more of the reserve than the leg's fraction leaves, and the deposit behind it stays here
+        CCurrencyValueMap keptByPreserve;
+        for (auto &onePreserved : preservedSupply)
+        {
+            auto basketIt = allCurrencies.find(onePreserved.first);
+            auto cutIt = currenciesByAdjustment.find(onePreserved.first);
+            if (basketIt == allCurrencies.end() ||
+                cutIt == currenciesByAdjustment.end() ||
+                basketIt->second.first.systemID != oneChain.second.GetID() ||
+                !basketIt->second.second.IsValid() ||
+                onePreserved.second <= 0 ||
+                onePreserved.second >= basketIt->second.second.supply)
+            {
+                continue;
+            }
+            const CCoinbaseCurrencyState &basketState = basketIt->second.second;
+            CAmount preservedFraction = CCurrencyDefinition::CalculateRatioOfTwoValues(onePreserved.second, basketState.supply);
+            for (auto &oneReserve : CCurrencyValueMap(basketState.currencies, basketState.reserves).valueMap)
+            {
+                auto reserveCutIt = cutIt->second.valueMap.find(oneReserve.first);
+                if (oneReserve.first == onePreserved.first || reserveCutIt == cutIt->second.valueMap.end())
+                {
+                    continue;
+                }
+                // the balancer's cut of this reserve without and with the preserved share
+                CAmount cutBase = oneReserve.second - CCurrencyState::NativeToReserveRaw(oneReserve.second, preservedFraction);
+                CAmount fullCut = oneReserve.second - CCurrencyState::NativeToReserveRaw(oneReserve.second, SATOSHIDEN - reserveCutIt->second);
+                CAmount preservedCut = cutBase - CCurrencyState::NativeToReserveRaw(cutBase, SATOSHIDEN - reserveCutIt->second);
+                keptByPreserve.valueMap[oneReserve.first] += fullCut - preservedCut;
+            }
+        }
+
         for (auto &oneCurReduction : oneChainAdjustments.valueMap)
         {
             // create a transaction for cross-chain to disgorge the bridge amount into the adjustment address
             // for that chain
             uint32_t flags = CReserveTransfer::VALID + CReserveTransfer::PROHIBITED_DISGORGEMENT + CReserveTransfer::CROSS_SYSTEM;
-            //CAmount amountToBurn = oneChainDeposits.valueMap[oneCurReduction.first] -
-            //    CCurrencyState::NativeToReserveRaw(oneChainDeposits.valueMap[oneCurReduction.first], SATOSHIDEN - oneCurReduction.second);
+
             CAmount amountToBurn = CCurrencyState::NativeToReserveRaw(oneChainDeposits.valueMap[oneCurReduction.first], oneCurReduction.second);
+            if (keptByPreserve.valueMap.count(oneCurReduction.first))
+            {
+                amountToBurn = std::max<CAmount>(0, amountToBurn - keptByPreserve.valueMap[oneCurReduction.first]);
+            }
 
             oneChainResults.valueMap[oneCurReduction.first] -= amountToBurn;
             totalReductionsThisChain.valueMap[oneCurReduction.first] += amountToBurn;
@@ -1749,6 +1785,10 @@ UniValue CBlockTreeDB::GenerateAdjustmentTransactions(const CCurrencyValueMap &c
             oneChainReport.pushKV("originalholdings", oneChainDeposits.ToUniValue());
             oneChainReport.pushKV("reducedby", (oneChainDeposits - oneChainResults).ToUniValue());
             oneChainReport.pushKV("postadjustment", oneChainResults.ToUniValue());
+            if (keptByPreserve.IntersectingValues(oneChainDeposits).valueMap.size())
+            {
+                oneChainReport.pushKV("keptforpreservedbaskets", keptByPreserve.IntersectingValues(oneChainDeposits).ToUniValue());
+            }
             oneChainReport.pushKV("txchain", EncodeDestination(CIdentityID(oneChain.second.systemID)));
             if (!transactionsUni.count(oneChain.second.systemID))
             {

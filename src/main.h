@@ -307,8 +307,17 @@ bool GetSpentOutput(const COutPoint &prevout, CTxOut &txOut, int &parentLoads, i
 struct CPrecheckTxContext
 {
     int parentLoads = 0;                                                                 // block-store loads spent by this transaction's prechecks
+
     std::map<std::tuple<uint256, uint160, uint32_t, bool>, bool> unresolvedIDSpends;     // CheckIdentitySpends results with an unresolved input, this pass only
-    void Reset() { parentLoads = 0; unresolvedIDSpends.clear(); }
+    std::map<uint160, std::vector<unsigned char>> definitionsChecked;                    // the currency definition(s) on this tx whose output last passed precheck, serialized
+    std::map<uint160, std::vector<unsigned char>> notarizationsChecked;                  // the same for notarizations, by the currency they notarize
+    void Reset()
+    {
+        parentLoads = 0;
+        unresolvedIDSpends.clear();
+        definitionsChecked.clear();
+        notarizationsChecked.clear();
+    }
 };
 CPrecheckTxContext &PrecheckTxContext();
 static const int MAX_PRECHECK_PARENT_LOADS = 16;

@@ -1543,6 +1543,18 @@ bool ContextualCheckTransaction(
                     }
                     return state.DoS(dosLevel, error("%s", rejectReason.c_str()), REJECT_INVALID, "bad-txns-failed-precheck");
                 }
+                // a definition or a notarization that has passed its precheck may be relied on by a later output of this
+                // transaction; the last one checked for a currency is the one recorded
+                if (p.evalCode == EVAL_CURRENCY_DEFINITION && p.vData.size())
+                {
+                    CCurrencyDefinition checkedDefinition(p.vData[0]);
+                    PrecheckTxContext().definitionsChecked[checkedDefinition.GetID()] = ::AsVector(checkedDefinition);
+                }
+                else if ((p.evalCode == EVAL_ACCEPTEDNOTARIZATION || p.evalCode == EVAL_EARNEDNOTARIZATION) && p.vData.size())
+                {
+                    CPBaaSNotarization checkedNotarization(p.vData[0]);
+                    PrecheckTxContext().notarizationsChecked[checkedNotarization.currencyID] = ::AsVector(checkedNotarization);
+                }
             }
         }
     }
@@ -4624,7 +4636,6 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
                                 CPBaaSNotarization importNotarization;
                                 CCurrencyDefinition destSystem;
                                 std::vector<CReserveTransfer> reserveTransfers;
-                                std::vector<CTransaction> arbTxes;
                                 std::vector<CUTXORef> arbTxOuts;
                                 if ((cci = CCrossChainImport(p.vData[0])).IsValid() &&
                                     !cci.IsSourceSystemImport() &&

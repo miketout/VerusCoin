@@ -6831,6 +6831,16 @@ bool CReserveTransactionDescriptor::AddReserveTransferImportOutputs(const CCurre
                 }
                 else
                 {
+                    // the launch prices leave out the system's currency, which this currency must hold beside another reserve
+                    if (systemDestIdx < 0 ||
+                        tempCurrencyState.weights.size() < 2 ||
+                        systemDestIdx >= (int)tempCurrencyState.weights.size() ||
+                        systemDestIdx >= (int)tempCurrencyState.currencies.size() ||
+                        systemDestIdx >= (int)tempCurrencyState.reserves.size())
+                    {
+                        LogPrintf("%s: currency %s does not hold its system's currency beside another reserve\n", __func__, importCurrencyDef.name.c_str());
+                        return false;
+                    }
                     CAmount systemDestPrice = tempCurrencyState.PriceInReserve(systemDestIdx);
                     tempCurrencyState.currencies.erase(tempCurrencyState.currencies.begin() + systemDestIdx);
                     tempCurrencyState.reserves.erase(tempCurrencyState.reserves.begin() + systemDestIdx);
@@ -6870,6 +6880,16 @@ bool CReserveTransactionDescriptor::AddReserveTransferImportOutputs(const CCurre
             }
             else
             {
+                // the launch prices leave out the system's currency, which this currency must hold beside another reserve
+                if (systemDestIdx < 0 ||
+                    tempCurrencyState.weights.size() < 2 ||
+                    systemDestIdx >= (int)tempCurrencyState.weights.size() ||
+                    systemDestIdx >= (int)tempCurrencyState.currencies.size() ||
+                    systemDestIdx >= (int)tempCurrencyState.reserves.size())
+                {
+                    LogPrintf("%s: currency %s does not hold its system's currency beside another reserve\n", __func__, importCurrencyDef.name.c_str());
+                    return false;
+                }
                 tempCurrencyState.currencies.erase(tempCurrencyState.currencies.begin() + systemDestIdx);
                 tempCurrencyState.reserves.erase(tempCurrencyState.reserves.begin() + systemDestIdx);
                 int32_t sysWeight = tempCurrencyState.weights[systemDestIdx];
@@ -7439,7 +7459,6 @@ CAmount CReserveTransactionDescriptor::CalculateDelayedFees(CAmount &nTotalIn, C
                         CPBaaSNotarization importNotarization;
                         CCurrencyDefinition destSystem;
                         std::vector<CReserveTransfer> reserveTransfers;
-                        std::vector<CTransaction> arbTxes;
                         std::vector<CUTXORef> arbTxOuts;
                         CValidationState state;
                         if (pOrphanArbs &&

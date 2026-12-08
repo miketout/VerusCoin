@@ -813,7 +813,6 @@ bool PrecheckCrossChainImport(const CTransaction &tx, int32_t outNum, CValidatio
                 if (height != 1 &&
                     cci.sourceSystemID != ASSETCHAINS_CHAINID &&
                     ccx.IsValid() &&
-                    !cci.IsInitialLaunchImport() &&
                     (cci.sourceSystemHeight != ccx.sourceHeightEnd || ccx.destCurrencyID != cci.importCurrencyID))
                 {
                     return state.Error(strprintf("%s: import source height or currency does not match its export", __func__));
@@ -5793,6 +5792,18 @@ bool PrecheckReserveTransfer(const CTransaction &tx, int32_t outNum, CValidation
                 importCurrencyDef = currenciesAndNotarizations[importCurrencyID].first;
                 if (importCurrencyDef.IsValid())
                 {
+                    // a definition carried on this transaction, and the notarization whose state is used below, are used
+                    // only once their own outputs have passed their prechecks, so both come before the transfers that
+                    // depend on them. each must be the one found for the currency, so a later copy is not used unchecked
+                    auto checkedDefIt = PrecheckTxContext().definitionsChecked.find(importCurrencyID);
+                    auto checkedNotIt = PrecheckTxContext().notarizationsChecked.find(importCurrencyID);
+                    if (checkedDefIt == PrecheckTxContext().definitionsChecked.end() ||
+                        checkedDefIt->second != ::AsVector(importCurrencyDef) ||
+                        checkedNotIt == PrecheckTxContext().notarizationsChecked.end() ||
+                        checkedNotIt->second != ::AsVector(currenciesAndNotarizations[importCurrencyID].second))
+                    {
+                        return state.Error("Currency definition and notarization must precede the reserve transfers that depend on them " + rt.ToUniValue().write(1,2));
+                    }
                     importState = currenciesAndNotarizations[importCurrencyID].second.currencyState;
                     systemDestID = importCurrencyDef.systemID;
                     if (systemDestID.IsNull())
@@ -5802,6 +5813,12 @@ bool PrecheckReserveTransfer(const CTransaction &tx, int32_t outNum, CValidation
                     if (currenciesAndNotarizations.count(systemDestID))
                     {
                         systemDest = currenciesAndNotarizations[systemDestID].first;
+                        auto checkedSysIt = PrecheckTxContext().definitionsChecked.find(systemDestID);
+                        if (systemDest.IsValid() &&
+                            (checkedSysIt == PrecheckTxContext().definitionsChecked.end() || checkedSysIt->second != ::AsVector(systemDest)))
+                        {
+                            return state.Error("System definition must precede the reserve transfers that depend on it " + rt.ToUniValue().write(1,2));
+                        }
                     }
                     for (auto &oneVEID : importCurrencyDef.currencies)
                     {
@@ -8884,6 +8901,82 @@ bool CConnectedChains::GetUnspentByIndex(const uint160 &indexID, std::vector<std
     return true;
 }
 
+// the reserve deposits one import spends. for each currency in toSelect: the largest deposits holding it until
+// mustCover is met and at least one is taken, then up to maxExtra more, so a currency's deposits are still gathered
+// into its change, a bounded number per import. anyone can create a reserve deposit for any currency and every export
+// adds one, so an import that spends every deposit it finds can be grown past the transaction size limit.
+// returns true when no deposit holding a selected currency was left out
+static const int MAX_IMPORT_DEPOSIT_SWEEP = 64;
+static bool SelectImportDeposits(const std::vector<CInputDescriptor> &deposits,
+                                 const CCurrencyValueMap &toSelect,
+                                 const CCurrencyValueMap &mustCover,
+                                 int maxExtra,
+                                 std::vector<CInputDescriptor> &depositsToUse,
+                                 CCurrencyValueMap &totalDepositsInput)
+{
+    std::vector<CCurrencyValueMap> depositValues;
+    for (auto &oneDeposit : deposits)
+    {
+        CCurrencyValueMap oneDepositVal = oneDeposit.scriptPubKey.ReserveOutValue();
+        if (oneDeposit.nValue)
+        {
+            oneDepositVal.valueMap[ASSETCHAINS_CHAINID] = oneDeposit.nValue;
+        }
+        depositValues.push_back(oneDepositVal);
+    }
+    std::set<int> selected;
+    bool leftOut = false;
+    for (auto &oneCur : toSelect.valueMap)
+    {
+        if (!oneCur.second)
+        {
+            continue;
+        }
+        std::vector<std::pair<CAmount, int>> holders;
+        for (int i = 0; i < depositValues.size(); i++)
+        {
+            auto valIt = depositValues[i].valueMap.find(oneCur.first);
+            if (valIt != depositValues[i].valueMap.end() && valIt->second != 0)
+            {
+                holders.push_back(std::make_pair(valIt->second, i));
+            }
+        }
+        std::sort(holders.begin(), holders.end(), [](const std::pair<CAmount, int> &a, const std::pair<CAmount, int> &b) {
+            return a.first > b.first || (a.first == b.first && a.second < b.second);
+        });
+        auto coverIt = mustCover.valueMap.find(oneCur.first);
+        CAmount toCover = coverIt == mustCover.valueMap.end() ? 0 : coverIt->second;
+        bool haveOne = false;
+        int extra = 0;
+        for (auto &oneHolder : holders)
+        {
+            if (selected.count(oneHolder.second))
+            {
+                haveOne = true;
+                continue;
+            }
+            auto haveIt = totalDepositsInput.valueMap.find(oneCur.first);
+            if (haveOne && (haveIt == totalDepositsInput.valueMap.end() ? 0 : haveIt->second) >= toCover)
+            {
+                if (extra >= maxExtra)
+                {
+                    leftOut = true;
+                    break;
+                }
+                extra++;
+            }
+            haveOne = true;
+            selected.insert(oneHolder.second);
+            totalDepositsInput += depositValues[oneHolder.second];
+        }
+    }
+    for (auto i : selected)
+    {
+        depositsToUse.push_back(deposits[i]);
+    }
+    return !leftOut;
+}
+
 // given a set of provable exports to this chain from either this chain or another chain or system,
 // create a set of import transactions
 bool CConnectedChains::CreateLatestImports(const CCurrencyDefinition &sourceSystemDef,                      // transactions imported from system
@@ -9774,19 +9867,14 @@ bool CConnectedChains::CreateLatestImports(const CCurrencyDefinition &sourceSyst
         {
             CCurrencyValueMap totalDepositsInput;
 
-            // find all deposits intersecting with target currencies
-            for (auto &oneDeposit : crossChainDeposits)
+            // the largest deposits holding each target currency until what the import uses is covered, and a bounded
+            // number more; if that leaves the import short, every deposit holding them, as before
+            if (!SelectImportDeposits(crossChainDeposits, gatewayDepositsUsed, gatewayDepositsUsed, MAX_IMPORT_DEPOSIT_SWEEP, depositsToUse, totalDepositsInput) &&
+                (totalDepositsInput - gatewayDepositsUsed).HasNegative())
             {
-                CCurrencyValueMap oneDepositVal = oneDeposit.scriptPubKey.ReserveOutValue();
-                if (oneDeposit.nValue)
-                {
-                    oneDepositVal.valueMap[ASSETCHAINS_CHAINID] = oneDeposit.nValue;
-                }
-                if (gatewayDepositsUsed.Intersects(oneDepositVal))
-                {
-                    totalDepositsInput += oneDepositVal;
-                    depositsToUse.push_back(oneDeposit);
-                }
+                depositsToUse.clear();
+                totalDepositsInput = CCurrencyValueMap();
+                SelectImportDeposits(crossChainDeposits, gatewayDepositsUsed, gatewayDepositsUsed, INT_MAX, depositsToUse, totalDepositsInput);
             }
 
             gatewayChange = (totalDepositsInput - gatewayDepositsUsed).CanonicalMap();
@@ -9851,21 +9939,6 @@ bool CConnectedChains::CreateLatestImports(const CCurrencyDefinition &sourceSyst
         {
             CCurrencyValueMap totalDepositsInput;
 
-            // find all deposits intersecting with target currencies
-            for (auto &oneDeposit : localDeposits)
-            {
-                CCurrencyValueMap oneDepositVal = oneDeposit.scriptPubKey.ReserveOutValue();
-                if (oneDeposit.nValue)
-                {
-                    oneDepositVal.valueMap[ASSETCHAINS_CHAINID] = oneDeposit.nValue;
-                }
-                if (newLocalDepositsRequired.Intersects(oneDepositVal))
-                {
-                    totalDepositsInput += oneDepositVal;
-                    depositsToUse.push_back(oneDeposit);
-                }
-            }
-
             CCurrencyValueMap arbitrageDeposits;
             // all currencies from arbitragetransfers are local reserve deposits
             if (arbitrageTransfersIn.size())
@@ -9876,6 +9949,19 @@ bool CConnectedChains::CreateLatestImports(const CCurrencyDefinition &sourceSyst
                     arbitrageDeposits.valueMap[ASSETCHAINS_CHAINID] = std::get<0>(arbitrageTransfersIn[0]).nValue;
                 }
             }
+
+            // the largest deposits holding each target currency until what the import spends beyond what it brings is
+            // covered, and a bounded number more; if that leaves the import short, every deposit holding them, as before
+            CCurrencyValueMap localMustCover = spentCurrencyOut - (incomingCurrency + arbitrageDeposits);
+            std::vector<CInputDescriptor> localDepositsToUse;
+            if (!SelectImportDeposits(localDeposits, newLocalDepositsRequired, localMustCover, MAX_IMPORT_DEPOSIT_SWEEP, localDepositsToUse, totalDepositsInput) &&
+                ((totalDepositsInput + incomingCurrency + arbitrageDeposits) - spentCurrencyOut).HasNegative())
+            {
+                localDepositsToUse.clear();
+                totalDepositsInput = CCurrencyValueMap();
+                SelectImportDeposits(localDeposits, newLocalDepositsRequired, localMustCover, INT_MAX, localDepositsToUse, totalDepositsInput);
+            }
+            depositsToUse.insert(depositsToUse.end(), localDepositsToUse.begin(), localDepositsToUse.end());
 
             newLocalReserveDeposits = ((totalDepositsInput + incomingCurrency + arbitrageDeposits) - spentCurrencyOut).CanonicalMap();
 
