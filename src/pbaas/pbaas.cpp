@@ -96,7 +96,7 @@ uint256 GetChainObjectHash(const CBaseChainObject &bo)
 
 CCrossChainExport GetExportToSpend(const CTransaction &spendingTx, uint32_t nIn, CTransaction &sourceTx, uint32_t &height, COptCCParams &p)
 {
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     CCrossChainExport oldExport;
     uint256 blkHash;
     if (myGetTransaction(spendingTx.vin[nIn].prevout.hash, sourceTx, blkHash))
@@ -126,7 +126,7 @@ CCrossChainExport GetExportToSpend(const CTransaction &spendingTx, uint32_t nIn,
 
 CCrossChainImport GetImportToSpend(const CTransaction &spendingTx, uint32_t nIn, CTransaction &sourceTx, uint32_t &height, COptCCParams &p)
 {
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     CCrossChainImport oldImport;
     uint256 blkHash;
     if (myGetTransaction(spendingTx.vin[nIn].prevout.hash, sourceTx, blkHash))
@@ -383,7 +383,10 @@ bool ImportHasAdequateFees(const CTransaction &tx,
         CAmount nextLegFeeEquiv = 0;
         CCurrencyValueMap nextLegConversionMap;
         CCurrencyDefinition nextLegCurrency;
-        if (importingToDef.IsFractional() && oneTransfer.HasNextLeg() && oneTransfer.destination.gatewayID != ASSETCHAINS_CHAINID)
+        // a next leg's fee is priced only through a fractional importer. through any other importer, a registration with
+        // a leg is made on this chain when the leg is paid out here, and the transfer's own fee is what covers it
+        bool nextLegPriced = importingToDef.IsFractional() && oneTransfer.HasNextLeg() && oneTransfer.destination.gatewayID != ASSETCHAINS_CHAINID;
+        if (nextLegPriced)
         {
             nextLegConversionMap = cci.GetBestPriorConversions(tx, outNum, importingToDef.GetID(), oneTransfer.destination.gatewayID, startingState, state, height, minHeight, maxHeight);
             nextLegFeeEquiv = CCurrencyState::ReserveToNativeRaw(oneTransfer.destination.fees, nextLegConversionMap.valueMap[oneTransfer.feeCurrencyID]);
@@ -426,9 +429,7 @@ bool ImportHasAdequateFees(const CTransaction &tx,
 
         if (oneTransfer.IsIdentityExport())
         {
-            if ((oneTransfer.HasNextLeg() && oneTransfer.destination.gatewayID != ASSETCHAINS_CHAINID ?
-                    nextLegFeeEquiv :
-                    feeEquivalent) < ConnectedChains.ThisChain().IDImportFee())
+            if ((nextLegPriced ? nextLegFeeEquiv : feeEquivalent) < ConnectedChains.ThisChain().IDImportFee())
             {
                 return state.Error("Insufficient fee for identity import: " + cci.ToUniValue().write(1,2));
             }
@@ -446,26 +447,11 @@ bool ImportHasAdequateFees(const CTransaction &tx,
             // imported currencies do need to conform to type constraints in order
             // to benefit from reduced import fees. this happens on the precheck for currency definition
 
-            CAmount feeConversionRate = 0;
-
-            CChainNotarizationData cnd;
-            CCurrencyDefinition nextSys = ConnectedChains.GetCachedCurrency(exportingDef.systemID);
-            if (nextSys.IsValid() && nextSys.IsGateway() && nextSys.proofProtocol == nextSys.PROOF_ETHNOTARIZATION)
-            {
-                auto lastConfirmedNotarization = GetLastConfirmedNotarization(exportingDef.systemID, height - 1, true);
-                if (!std::get<0>(lastConfirmedNotarization) ||
-                    !std::get<2>(lastConfirmedNotarization).proofRoots.count(exportingDef.systemID))
-                {
-                    return state.Error("Cannot get notarization data for destination system of transfer: " + oneTransfer.ToUniValue().write(1,2));
-                }
-                feeConversionRate = std::get<2>(lastConfirmedNotarization).currencyState.conversionPrice.size() ?
-                                        std::get<2>(lastConfirmedNotarization).currencyState.conversionPrice[0] :
-                                        std::get<2>(lastConfirmedNotarization).proofRoots[exportingDef.systemID].gasPrice;
-            }
-
+            // a definition arriving from another system is registered on this chain unless it is already known here,
+            // whatever leg it carries, and its source prices it at this chain's import fee in the transfer's own fee.
+            // a leg that continues is priced where it is made, in CReserveTransfer::GetTxOut, and by the precheck of its output
             int64_t registrationFee = ConnectedChains.ThisChain().GetCurrencyImportFee(exportingDef.ChainOptions() & exportingDef.OPTION_NFT_TOKEN);
-            if ((oneTransfer.HasNextLeg() && oneTransfer.destination.gatewayID != ASSETCHAINS_CHAINID ? nextLegFeeEquiv : feeEquivalent) <
-                CCurrencyState::NativeGasToReserveRaw(registrationFee, feeConversionRate))
+            if (feeEquivalent < registrationFee)
             {
                 return state.Error("Insufficient fee for currency import: " + cci.ToUniValue().write(1,2));
             }
@@ -822,6 +808,28 @@ bool PrecheckCrossChainImport(const CTransaction &tx, int32_t outNum, CValidatio
                         conversionImportTx = priorImportTx;
                     }
                 }
+
+                // a cross-system import covers exactly the export it proves, whatever import precedes it
+                if (height != 1 &&
+                    cci.sourceSystemID != ASSETCHAINS_CHAINID &&
+                    ccx.IsValid() &&
+                    !cci.IsInitialLaunchImport() &&
+                    (cci.sourceSystemHeight != ccx.sourceHeightEnd || ccx.destCurrencyID != cci.importCurrencyID))
+                {
+                    return state.Error(strprintf("%s: import source height or currency does not match its export", __func__));
+                }
+
+                // a post block 1 launch import is the first import after its currency's definition import,
+                // from a source that is not another PBaaS chain, which is where the import builder sets the flag
+                if (height != 1 &&
+                    cci.IsInitialLaunchImport() &&
+                    !(priorImport.IsValid() &&
+                      priorImport.IsDefinitionImport() &&
+                      !(sourceSystem.IsValid() && sourceSystem.IsPBaaSChain() && cci.sourceSystemID != ASSETCHAINS_CHAINID)))
+                {
+                    return state.Error("Launch import that does not follow its currency's definition import: " + cci.ToUniValue().write(1,2));
+                }
+
                 if (!priorImport.IsValid() || priorImport.exportTxId.IsNull())
                 {
                     if (ccx.IsValid() && !ccx.IsChainDefinition() && ccx.sourceSystemID == ASSETCHAINS_CHAINID)
@@ -1082,15 +1090,6 @@ bool PrecheckCrossChainImport(const CTransaction &tx, int32_t outNum, CValidatio
                                 return state.Error(strprintf("%s: import source height or currency does not match its export", __func__));
                             }
 
-                            // if this is not first, get prior import from the same source system to this currency,
-                            // and verify that it's last height covered is just before this one
-                            CCurrencyDefinition importingCurrency = ConnectedChains.GetCachedCurrency(ccx.destCurrencyID);
-
-                            CValidationState validState;
-                            int32_t priorOutputNum = 0;
-                            uint256 priorTxBlockHash;
-                            CTransaction priorTxFromSys;
-                            priorImport = cci.GetPriorImportFromSystem(tx, validState, &priorTxFromSys, &priorOutputNum, &priorTxBlockHash);
                             if (priorImport.IsValid())
                             {
                                 if (!(priorImport.sourceSystemHeight == 1 && priorImport.IsInitialLaunchImport()) &&
@@ -2416,7 +2415,7 @@ std::tuple<bool, uint32_t, CTransaction, COptCCParams> GetPriorOutputTx(const CT
 {
     std::tuple<bool, uint32_t, CTransaction, COptCCParams> retVal({false, 0, CTransaction(), COptCCParams()});
 
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     COptCCParams p;
     uint256 blkHash;
     if ((std::get<0>(retVal) = myGetTransaction(spendingTx.vin[nIn].prevout.hash, std::get<2>(retVal), blkHash)))
@@ -3198,7 +3197,7 @@ bool IsReserveOutputInput(const CScript &scriptSig)
 
 CReserveTransfer GetReserveTransferToSpend(const CTransaction &spendingTx, uint32_t nIn, CTransaction &sourceTx, uint32_t &height, COptCCParams &p)
 {
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     CReserveTransfer oldReserveTransfer;
     uint256 blkHash;
     if (myGetTransaction(spendingTx.vin[nIn].prevout.hash, sourceTx, blkHash))
@@ -3233,8 +3232,20 @@ bool ValidateReserveTransfer(struct CCcontract_info *cp, Eval* eval, const CTran
     CTransaction txToSpend;
     COptCCParams p;
 
-    // get reserve transfer to spend
-    CReserveTransfer rt = GetReserveTransferToSpend(tx, nIn, txToSpend, spendingFromHeight, p);
+    // the reserve transfer being spent: the script check that runs this evaluation holds the spent output,
+    // and any other caller loads it
+    CReserveTransfer rt;
+    if (!(eval->pSpentScript &&
+          eval->pSpentScript->IsPayToCryptoCondition(p) &&
+          p.IsValid() &&
+          p.evalCode == EVAL_RESERVE_TRANSFER &&
+          p.version >= COptCCParams::VERSION_V3 &&
+          p.vData.size() > 1 &&
+          (rt = CReserveTransfer(p.vData[0])).IsValid()))
+    {
+        p = COptCCParams();
+        rt = GetReserveTransferToSpend(tx, nIn, txToSpend, spendingFromHeight, p);
+    }
 
     if (rt.IsValid())
     {
@@ -3339,7 +3350,7 @@ CReserveDeposit GetSpendingReserveDeposit(const CTransaction &spendingTx, uint32
     CTransaction _sourceTx;
     CTransaction &sourceTx(pSourceTx ? *pSourceTx : _sourceTx);
 
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     CReserveDeposit oldReserveDeposit;
     uint256 blkHash;
     if (myGetTransaction(spendingTx.vin[nIn].prevout.hash, sourceTx, blkHash))

@@ -3091,7 +3091,7 @@ CIdentity GetOldIdentity(const CTransaction &spendingTx, uint32_t nIn, CTransact
     CTransaction _sourceTx;
     CTransaction &sourceTx(pSourceTx ? *pSourceTx : _sourceTx);
 
-    // if not fulfilled, ensure that no part of the primary identity is modified
+    // read the transaction and output that input nIn of spendingTx spends
     CIdentity oldIdentity;
     uint256 blkHash;
     if (myGetTransaction(spendingTx.vin[nIn].prevout.hash, sourceTx, blkHash))

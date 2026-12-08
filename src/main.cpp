@@ -116,7 +116,7 @@ CFeeRate minRelayTxFee = CFeeRate(DEFAULT_MIN_RELAY_TX_FEE);
 
 CTxMemPool mempool(::minRelayTxFee);
 
-LRUCache<std::pair<uint256, uint32_t>, std::tuple<uint256, CInputDescriptor, CReserveTransfer>> reserveTransferCache(6000); // reserve transfers are entered here as processed, <<txid, outnum>, <blockHash, CInputDescriptor, CReserveTransfer>>
+LRUCache<std::pair<uint256, uint32_t>, std::tuple<uint256, CInputDescriptor, CReserveTransfer>> reserveTransferCache(80000); // reserve transfers are entered here as processed, <<txid, outnum>, <blockHash, CInputDescriptor, CReserveTransfer>>
 
 // whole solutions of block index entries, which hold only the prefix themselves. the fixed map holds every entry
 // whose record is not yet in the block index database, and the entries near the tip; it is what makes a prefix-only
@@ -2336,7 +2336,7 @@ bool AcceptToMemoryPoolInt(CTxMemPool& pool, CValidationState &state, const CTra
             const CCoins *coins = view.AccessCoins(txin.prevout.hash);
             if (coins->IsCoinBase() &&
                 !coins->vout[txin.prevout.n].scriptPubKey.IsInstantSpend() &&
-                !(coins->nHeight == 1 && !IsVerusActive()))
+                !(coins->nHeight == 1 && !isVerusActive))
             {
                 fSpendsCoinbase = true;
                 break;
@@ -3201,6 +3201,7 @@ bool CScriptCheck::operator()() {
     ServerTransactionSignatureChecker checker(ptxTo, nIn, amount, cacheStore, *txdata);
     checker.SetIDMap(idMap);
     checker.SetExcludePublishedSigners(excludePublishedSigners);
+    checker.SetSpentScript(&scriptPubKey);
     if (!VerifyScript(scriptSig, scriptPubKey, nFlags, checker, consensusBranchId, &error)) {
         return ::error("CScriptCheck(): %s:%u VerifySignature failed: %s", ptxTo->vin[nIn].prevout.hash.GetHex(), ptxTo->vin[nIn].prevout.n, ScriptErrorString(error));
     }
@@ -4409,6 +4410,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         CCoinbaseCurrencyState currencyState = prevCurrencyState;
 
         std::map<uint160, std::pair<int32_t, int32_t>> exportTransferCount;
+        int64_t importTransferCount = 0;
         std::map<uint160, int32_t> currencyExportTransferCount;
         std::map<uint160, int32_t> identityExportTransferCount;
         bool isPBaaS = CConstVerusSolutionVector::GetVersionByHeight(nHeight) >= CActivationHeight::ACTIVATE_PBAAS;
@@ -4626,12 +4628,21 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
                                 std::vector<CUTXORef> arbTxOuts;
                                 if ((cci = CCrossChainImport(p.vData[0])).IsValid() &&
                                     !cci.IsSourceSystemImport() &&
-                                    (reserveTransfers = cci.GetArbitrageTransfers(tx, state, nHeight, &arbTxes, &arbTxOuts)).size())
+                                    (reserveTransfers = cci.GetArbitrageTransfers(tx, state, nHeight, nullptr, &arbTxOuts)).size())
                                 {
                                     for (auto &oneRef : arbTxOuts)
                                     {
                                         orphanArbs.erase(oneRef);
                                     }
+                                }
+                                // the reserve transfers imported in one block are limited in proportion to block time
+                                std::vector<CReserveTransfer> importedTransfers;
+                                if (cci.IsValid() &&
+                                    !cci.IsSourceSystemImport() &&
+                                    cci.GetImportInfo(tx, nHeight, j, ccx, sysCCI, sysCCIOut, importNotarization, notarizationOut, evidenceOutStart, evidenceOutEnd, importedTransfers) &&
+                                    (importTransferCount += importedTransfers.size()) > thisChain.MaxAllImportTransfersPerBlock())
+                                {
+                                    return state.DoS(10, error("%s: attempt to submit block that imports too many reserve transfers", __func__), REJECT_INVALID, "bad-blk-too-many-import-transfers");
                                 }
                                 break;
                             }
@@ -10939,6 +10950,9 @@ bool SendMessages(CNode* pto, bool fSendTrickle)
                     {
                         if (nRelayedTransactions >= INVENTORY_BROADCAST_MAX)
                         {
+                            // this round is full before the selected transaction was reached: it goes back in the
+                            // peer's queue. the ancestors sent above are now known to the peer, so the next round gets further
+                            pto->setInventoryTxToSend.insert(hash);
                             break;
                         }
 

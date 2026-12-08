@@ -749,7 +749,7 @@ UniValue clearrawmempool(const UniValue& params, bool fHelp)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "If parameter is present, it must be an array specifying only the caches to clear");
         }
         allCache = false;
-        for (int i = 0; i < params.size(); i++)
+        for (int i = 0; i < params[0].size(); i++)
         {
             if (uni_get_str(params[0][i]) == "evidence")
             {
@@ -1644,7 +1644,7 @@ UniValue getblockchaininfo(const UniValue& params, bool fHelp)
         progress = Checkpoints::GuessVerificationProgress(Params().Checkpoints(), chainActive.LastTip());
     } else {
 	    int32_t longestchain = komodo_longestchain();
-	    progress = (longestchain > 0 ) ? (double) chainActive.Height() / longestchain : 1.0;
+        progress = (longestchain > 0) ? std::min(1.0, (double)chainActive.Height() / longestchain) : 1.0;
     }
     UniValue obj(UniValue::VOBJ);
     obj.push_back(Pair("chain",                 PBAAS_TESTMODE ? "test" : "main"));

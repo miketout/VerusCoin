@@ -2943,7 +2943,7 @@ UniValue getspentinfo(const UniValue& params, bool fHelp)
             "\nArguments:\n"
             "{\n"
             "  \"txid\" (string) The hex string of the txid\n"
-            "  \"index\" (number) The start block height\n"
+            "  \"index\" (number) The zero-based output index in that transaction\n"
             "}\n"
             "\nResult:\n"
             "{\n"

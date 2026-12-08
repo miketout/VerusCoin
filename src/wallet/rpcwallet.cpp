@@ -5440,12 +5440,21 @@ UniValue fundrawtransaction(const UniValue& params, bool fHelp)
                 utxoVec.push_back(oneUTXO);
             }
 
+            // throws when a reserve output or a reserve total is out of range
+            CTransaction(tx).GetReserveValueOut();
+
             if (!view.HaveInputs(tx))
             {
                 throw JSONRPCError(RPC_INVALID_PARAMS, "Transaction has an input that is spent or unknown to this node");
             }
 
             CReserveTransactionDescriptor rtxd(tx, view, chainActive.Height() + 1);
+
+            if (rtxd.IsReject())
+            {
+                throw JSONRPCError(RPC_INVALID_PARAMS, "Transaction has an invalid output");
+            }
+
             std::map<CUTXORef, CCurrencyValueMap> mapCoinsRet;
             CCurrencyValueMap fundWithAmount, valueRet;
             CAmount nativeRet;
@@ -5521,7 +5530,17 @@ UniValue fundrawtransaction(const UniValue& params, bool fHelp)
                 // separate native change from reserve
                 if (nativeChange && !reserveChange.valueMap.size())
                 {
-                    tx.vout.insert(tx.vout.begin() + nChangePos, CTxOut(nativeChange, GetScriptForDestination(changeDest)));
+                    CTxOut changeOut(nativeChange, GetScriptForDestination(changeDest));
+                    if (!changeOut.scriptPubKey.IsPayToCryptoCondition() && changeOut.IsDust(::minRelayTxFee))
+                    {
+                        // change too small to relay goes to the fee and no output is made, as CreateTransaction does
+                        nFee += nativeChange;
+                        nChangePos = -1;
+                    }
+                    else
+                    {
+                        tx.vout.insert(tx.vout.begin() + nChangePos, changeOut);
+                    }
                 }
                 else if (reserveChange.valueMap.size())
                 {
@@ -5539,6 +5558,11 @@ UniValue fundrawtransaction(const UniValue& params, bool fHelp)
         identityFeeFactor = GetIdentityFeeFactor(tx, rtxd, isIdentity);
         if(!pwalletMain->FundTransaction(tx, nFee, nChangePos, strFailReason, identityFeeFactor, isIdentity))
             throw JSONRPCError(RPC_INTERNAL_ERROR, strFailReason);
+    }
+
+    if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION) >= MAX_TX_SIZE_AFTER_SAPLING)
+    {
+        throw JSONRPCError(RPC_INVALID_PARAMS, "Funded transaction is too large");
     }
 
     UniValue result(UniValue::VOBJ);

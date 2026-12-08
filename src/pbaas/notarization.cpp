@@ -13840,11 +13840,12 @@ bool PreCheckFinalizeNotarization(const CTransaction &tx, int32_t outNum, CValid
                 COptCCParams priorP;
                 CObjectFinalization priorOF;
                 if (spentByThisTx.count(priorRef) ||
+                    onePending.second.blockHeight >= (int)height ||
                     !(onePending.second.script.IsPayToCryptoCondition(priorP) &&
-                    priorP.IsValid() &&
-                    priorP.evalCode == EVAL_FINALIZE_NOTARIZATION &&
-                    priorP.vData.size() &&
-                    (priorOF = CObjectFinalization(priorP.vData[0])).IsValid()))
+                      priorP.IsValid() &&
+                      priorP.evalCode == EVAL_FINALIZE_NOTARIZATION &&
+                      priorP.vData.size() &&
+                      (priorOF = CObjectFinalization(priorP.vData[0])).IsValid()))
                 {
                     continue;
                 }
@@ -13880,7 +13881,7 @@ bool PreCheckFinalizeNotarization(const CTransaction &tx, int32_t outNum, CValid
             // a pending on the notarization's own transaction references its output with a null hash and is indexed
             // under that form, so it is read from the notarization transaction already in hand
             CCoins notarizationCoins;
-            if (pcoinsTip->GetCoins(currentFinalization.output.hash, notarizationCoins))
+            if (pcoinsTip->GetCoins(currentFinalization.output.hash, notarizationCoins) && notarizationCoins.nHeight < (int)height)
             {
                 for (int ownOut = 0; ownOut < finalizedTx.vout.size(); ownOut++)
                 {

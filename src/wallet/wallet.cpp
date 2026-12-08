@@ -2444,9 +2444,8 @@ int32_t CWallet::VerusStakeTransaction(CBlock *pBlock, CMutableTransaction &txNe
             return 0;
         }
 
-        // send output to same destination as source, convert stakeguard into normal output, since
-        // that is a spendable output that only works in coinbases. preserve all recipients and
-        // min sigs
+        // send output to the same destination as the source. a stakeguard source becomes a normal output to its owner keys,
+        // without the guard key and with min sigs capped at the owner count; any other source script is copied unchanged
         if (p.evalCode == EVAL_STAKEGUARD)
         {
             // the stake output goes to the guard output's owners; the guard's own key is not one of them
@@ -6309,6 +6308,19 @@ bool CWallet::SelectCoins(const CAmount& nTargetValue, set<pair<const CWalletTx*
     return retval;
 }
 
+// four times each value of a target, plus one cent of native. an entry that would wrap is held at the largest amount
+static CCurrencyValueMap ScanThreshold(const CCurrencyValueMap &target)
+{
+    const CAmount maxValue = std::numeric_limits<CAmount>::max() - CENT;
+    CCurrencyValueMap retVal = target;
+    for (auto &oneVal : retVal.valueMap)
+    {
+        oneVal.second = oneVal.second > maxValue / 4 ? maxValue : oneVal.second * 4;
+    }
+    retVal.valueMap[ASSETCHAINS_CHAINID] += CENT;
+    return retVal;
+}
+
 bool CWallet::SelectReserveUTXOs(const CCurrencyValueMap& targetValues,
                                  std::vector<std::pair<CUTXORef, CCurrencyValueMap>> &vCoins,
                                  std::map<CUTXORef, CCurrencyValueMap> &mapCoinsRet,
@@ -6344,7 +6356,7 @@ bool CWallet::SelectReserveUTXOs(const CCurrencyValueMap& targetValues,
 
     // currencies in the target that are satisfied x4 in the lower list
     std::set<uint160> satisfied_x4;
-    CCurrencyValueMap targetx4(nTotalTarget * 4 + nativeCent);
+    CCurrencyValueMap targetx4(ScanThreshold(nTotalTarget));
 
     for (int coinIdx = 0; coinIdx < vCoins.size(); coinIdx++)
     {
@@ -6540,7 +6552,7 @@ bool CWallet::SelectReserveUTXOs(const CCurrencyValueMap& targetValues,
 
     if (adjustedTarget != nTotalTarget)
     {
-        targetx4 = CCurrencyValueMap(adjustedTarget * 4 + nativeCent);
+        targetx4 = ScanThreshold(adjustedTarget);
     }
 
     // if we've satisfied all currency requirements with larger outputs that fit well, use what we have and be done

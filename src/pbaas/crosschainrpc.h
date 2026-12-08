@@ -542,6 +542,7 @@ public:
         MAX_CURRENCY_DEFINITION_EXPORTS_PER_BLOCK = 20,
         MAX_IDENTITY_DEFINITION_EXPORTS_PER_BLOCK = 32,
         MAX_TRANSFER_EXPORTS_PER_BLOCK = 500,       // this is per block, and up to two of these limits go into an export
+        MAX_ALL_IMPORT_TRANSFERS_PER_10_SECONDS = 2500, // reserve transfers all imports in one block may process, per 10 seconds of block time
         MAX_EXPORT_INPUT_OVERHEAD_PER_BLOCK = 10,   // in addition to transfer inputs, we may have up to 10 inputs extra for an export transaction
         MAX_TRANSFER_EXPORTS_SIZE_PER_BLOCK = 100000, // same as above, but regarding space
         MAX_ETH_CURRENCY_DEFINITION_EXPORTS_PER_BLOCK = 1,
@@ -1011,6 +1012,12 @@ public:
     int32_t MaxTransferExportSize() const
     {
         return proofProtocol == PROOF_ETHNOTARIZATION ? MAX_ETH_TRANSFER_EXPORTS_SIZE_PER_BLOCK : MAX_TRANSFER_EXPORTS_SIZE_PER_BLOCK;
+    }
+
+    // reserve transfers that the imports of one block may process on a chain with this definition
+    int64_t MaxAllImportTransfersPerBlock() const
+    {
+        return ((int64_t)MAX_ALL_IMPORT_TRANSFERS_PER_10_SECONDS * std::max((uint32_t)MIN_BLOCKTIME_TARGET, blockTime)) / 10;
     }
 
     int32_t MaxCurrencyDefinitionExportCount() const
