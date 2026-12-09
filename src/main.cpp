@@ -9342,7 +9342,9 @@ void static ProcessOrphanTx(const CChainParams& chainparams, std::set<uint256>& 
             done = true;
         } else if (!fMissingInputs2) {
             int nDos = 0;
-            if (stateDummy.IsInvalid(nDos) && nDos > 0) {
+            if (stateDummy.IsInvalid(nDos) && nDos > 0 &&
+                !(stateDummy.GetRejectReason() == "bad-txns-failed-precheck" && nDos <= 1))
+            {
                 // Punish peer that gave us an invalid orphan tx
                 Misbehaving(fromPeer, nDos);
                 setMisbehaving.insert(fromPeer);
@@ -10074,6 +10076,12 @@ bool static ProcessMessage(CNode* pfrom, string strCommand, CDataStream& vRecv, 
             else if (state.GetRejectReason() == "tx-overwinter-not-active" || state.GetRejectReason() == "bad-txns-inputs-missing")
             {
                 sendReject = false;
+                nDoS = 0;
+            }
+            else if (state.GetRejectReason() == "bad-txns-failed-precheck" && nDoS <= 1)
+            {
+                // a precheck that gave no score of its own can fail on this node's height alone, with the sender one
+                // block ahead or behind, so the sender is not scored. a failure the precheck scored keeps its score
                 nDoS = 0;
             }
             if (sendReject)

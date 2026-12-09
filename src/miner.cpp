@@ -4571,6 +4571,14 @@ void static BitcoinMiner_noeq()
                 pblock = &pblocktemplate->block;
             }
 
+            // CreateNewBlock builds on the tip it reads under cs_main. when a block has connected since this loop read
+            // the tip, start over, so the header's prior MMR root and the block offered to the root chain match the
+            // block's own parent
+            if (pblock->hashPrevBlock != pindexPrev->GetBlockHash())
+            {
+                continue;
+            }
+
             uint32_t savebits;
             savebits = pblock->nBits;
 

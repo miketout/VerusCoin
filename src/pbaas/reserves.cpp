@@ -3297,7 +3297,10 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                         importCurrencyDef = ConnectedChains.GetCachedCurrency(cci.importCurrencyID);
                         sourceSystemDef = ConnectedChains.GetCachedCurrency(cci.sourceSystemID);
 
-                        if (!sourceSystemDef.IsValid() || !importCurrencyDef.IsValid())
+                        // the import simulation indexes the notarization's currency state by the positions of the
+                        // definition's currencies, so the state must hold the same number of them
+                        if (!sourceSystemDef.IsValid() || !importCurrencyDef.IsValid() ||
+                            importNotarization.currencyState.currencies.size() != importCurrencyDef.currencies.size())
                         {
                             flags &= ~IS_VALID;
                             flags |= IS_REJECT;
