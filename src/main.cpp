@@ -10492,15 +10492,18 @@ bool static ProcessMessage(CNode* pfrom, string strCommand, CDataStream& vRecv, 
 
     else if (strCommand == "filteradd")
     {
-        vector<unsigned char> vData;
-        vRecv >> vData;
-
         // Nodes must NEVER send a data item bigger than the max size for a script data object,
-        // and thus, the maximum size any matched object can have) in a filteradd message
+        // and thus, the maximum size any matched object can have) in a filteradd message. the stated
+        // length is tested before anything is sized from it
+        uint64_t nDataSize = ReadCompactSize(vRecv);
+        vector<unsigned char> vData;
         bool bad = false;
-        if (vData.size() > CScript::MAX_SCRIPT_ELEMENT_SIZE) {
+        if (nDataSize > CScript::MAX_SCRIPT_ELEMENT_SIZE) {
             bad = true;
         } else {
+            vData.resize(nDataSize);
+            if (nDataSize)
+                vRecv.read((char *)&vData[0], nDataSize);
             LOCK(pfrom->cs_filter);
             if (pfrom->pfilter) {
                 pfrom->pfilter->insert(vData);

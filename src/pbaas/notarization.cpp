@@ -10910,10 +10910,17 @@ bool ValidateAcceptedNotarization(struct CCcontract_info *cp, Eval* eval, const 
         {
             break;
         }
+
+        // a gateway that is a notary system of this chain is notarized by earned notarizations after its definition,
+        // so its accepted notarization has no accepted successor and is spent by the transaction that confirms a later
+        // notarization of it. a gateway that is not a notary system is notarized by accepted notarizations, each spent
+        // by the next, above
         if (p.IsValid() &&
             p.evalCode == EVAL_FINALIZE_NOTARIZATION &&
             p.vData.size() &&
             (of = CObjectFinalization(p.vData[0])).IsValid() &&
+            of.currencyID == pbn.currencyID &&
+            of.IsConfirmed() &&
             ConnectedChains.NotarySystems().count(pbn.currencyID) &&
             ConnectedChains.NotarySystems().find(pbn.currencyID)->second.notaryChain.chainDefinition.IsGateway())
         {
