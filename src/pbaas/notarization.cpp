@@ -3730,6 +3730,14 @@ CPBaaSNotarization IsValidPrimaryChainEvidence(const CCurrencyDefinition &extern
                                     ((CChainObject<CBlockHeaderAndProof> *)proofComponent)->object.GetBlockHeight()) ==
                                         provenNotarization.proofRoots[provenNotarization.currencyID].stateRoot)
                         {
+                            // under a challenge, the commitment ranges and the headers to prove are placed from the hash of
+                            // the block on this chain that holds the prior notarization, which is the entropy hash the
+                            // builder sends with its proof request
+                            if (validateEarned)
+                            {
+                                headerSelectionHash = entropyHash = lastNotarizationBlockHash;
+                            }
+
                             // this will prove our last notarization's proof root for the alternate chain as a header reference
                             // to confirm it, we need to get the last notarization and compare
                             // std::tuple<uint32_t, CTransaction, CUTXORef, CPBaaSNotarization>
@@ -11482,6 +11490,13 @@ bool PreCheckAcceptedOrEarnedNotarization(const CTransaction &tx, int32_t outNum
             // accepted notarizations may include chain roots from currently confirmed notarizations
             if (p.evalCode == EVAL_ACCEPTEDNOTARIZATION)
             {
+                // a notary system has launched before this chain notarizes it, so past block one an accepted
+                // notarization of it is the notarization of an import and is never pre-launch
+                if (currentNotarization.IsPreLaunch())
+                {
+                    return state.Error("Pre-launch flag is invalid in an accepted notarization of a notary system");
+                }
+
                 bool isImportNotarization = false;
                 if (!skipEnhancedCheck && height != 1 && !currentNotarization.IsPreLaunch())
                 {
