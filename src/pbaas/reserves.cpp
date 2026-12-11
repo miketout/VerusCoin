@@ -4247,15 +4247,26 @@ bool CReserveTransfer::GetTxOut(const CCurrencyDefinition &sourceSystem,
                 LogPrintf("%s: Invalid fee currency for next leg of transfer %s\n", __func__, nextLegTransfer.ToUniValue().write(1,2).c_str());
                 return false;
             }
+            bool auxKeysOk = true;
+            for (int i = 0; i < nextLegTransfer.destination.AuxDestCount(); i++)
+            {
+                CTransferDestination oneAux = nextLegTransfer.destination.GetAuxDest(i);
+                if (oneAux.TypeNoFlags() == CTransferDestination::DEST_PK && !CPubKey(oneAux.destination).IsValid())
+                {
+                    auxKeysOk = false;
+                    break;
+                }
+            }
             CDataStream ds(SER_DISK, PROTOCOL_VERSION);
             bool nextLegOk = feeCurrencyOk &&
                              (!payoutOnFailure ||
-                              (!(IsMint() && nextLegTransfer.IsCurrencyExport()) &&                                                                 // a minted currency export never registers (A)
+                              (!(IsMint() && nextLegTransfer.IsCurrencyExport()) &&                                                                 // a minted currency export never registers
                                !(nextSys.IsGateway() && ConnectedChains.activeUpgradesByKey.count(ConnectedChains.DisableGatewayCrossChainKey())) &&
-                               !(nextSys.GetID() != ASSETCHAINS_CHAINID && ConnectedChains.activeUpgradesByKey.count(ConnectedChains.DisablePBaaSCrossChainKey())) && // cross-chain keys (C)
-                               (!nextLegTransfer.IsIdentityExport() || GetSerializeSize(ds, nextLegTransfer) <= MAX_IDENTITYEXPORT_SIZE) &&         // identity size at import height (D)
-                               nextSys.IsValidTransferDestinationType(nextLegTransfer.destination.TypeNoFlags()) &&                               // destination type for the next system (E)
-                               (nextSys.proofProtocol != CCurrencyDefinition::PROOF_ETHNOTARIZATION ||                                            // §344's Ethereum rule (E')
+                               !(nextSys.GetID() != ASSETCHAINS_CHAINID && ConnectedChains.activeUpgradesByKey.count(ConnectedChains.DisablePBaaSCrossChainKey())) && // cross-chain keys
+                               (!nextLegTransfer.IsIdentityExport() || GetSerializeSize(ds, nextLegTransfer) <= MAX_IDENTITYEXPORT_SIZE) &&         // identity size at import height
+                               nextSys.IsValidTransferDestinationType(nextLegTransfer.destination.TypeNoFlags()) &&                               // destination type for the next system
+                               auxKeysOk &&                                                                                                       // a public key auxiliary destination holds a key
+                               (nextSys.proofProtocol != CCurrencyDefinition::PROOF_ETHNOTARIZATION ||
                                 nextLegTransfer.destination.TypeNoFlags() == CTransferDestination::DEST_ETH ||
                                 (nextLegTransfer.IsCurrencyExport() && nextLegTransfer.destination.TypeNoFlags() == CTransferDestination::DEST_REGISTERCURRENCY))));
             if (!nextLegOk)

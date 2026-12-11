@@ -980,12 +980,8 @@ UniValue CTransferDestination::ToUniValue() const
     switch (TypeNoFlags())
     {
         case CTransferDestination::DEST_PK:
-        {
-            CPubKey pk;
-            pk.Set(destination.begin(), destination.end());
-            destVal.push_back(Pair("address", HexStr(pk)));
+            destVal.push_back(Pair("address", dSize ? HexBytes(&destination[0], dSize) : ""));
             break;
-        }
 
         case CTransferDestination::DEST_PKH:
             destVal.push_back(Pair("address", dSize != 20 ? ("invaliddest:" + (dSize ? HexBytes(&destination[0], dSize) : "")) : EncodeDestination(CKeyID(uint160(destination)))));

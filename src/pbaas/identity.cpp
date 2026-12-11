@@ -2978,6 +2978,7 @@ bool PrecheckIdentityPrimary(const CTransaction &tx, int32_t outNum, CValidation
                 unauthorizedIDs.insert(oneID.first);
             }
         }
+        bool inputUnresolved = false;
         if (unauthorizedIDs.size())
         {
             // if we made it to here without an early, authorized flag, we must determine that we are spending a matching identity, and if so, all is fine so far
@@ -3008,7 +3009,18 @@ bool PrecheckIdentityPrimary(const CTransaction &tx, int32_t outNum, CValidation
                         }
                     }
                 }
+                else if (!input.prevout.hash.IsNull())
+                {
+                    inputUnresolved = true;
+                }
             }
+        }
+
+        // an identity left unauthorized while an input could not be resolved is refused here and no entry is made: the
+        // input may be a transaction that has not arrived yet, and the next block's connection uses the same key
+        if (height > 1 && unauthorizedIDs.size() && inputUnresolved)
+        {
+            return state.Error("Invalid primary identity - does not include identity reservation or spend matching identity");
         }
 
         if (height > 1)

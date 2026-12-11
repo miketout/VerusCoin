@@ -5662,6 +5662,15 @@ bool PrecheckReserveTransfer(const CTransaction &tx, int32_t outNum, CValidation
             {
                 return state.Error("NFT or tokenized control currency transfers must carry exactly one satoshi " + rt.ToUniValue().write(1,2));
             }
+            // a public key auxiliary destination must hold a key
+            for (int i = 0; i < rt.destination.AuxDestCount(); i++)
+            {
+                CTransferDestination oneAux = rt.destination.GetAuxDest(i);
+                if (oneAux.TypeNoFlags() == CTransferDestination::DEST_PK && !CPubKey(oneAux.destination).IsValid())
+                {
+                    return state.Error("Invalid public key in auxiliary destination of reserve transfer " + rt.ToUniValue().write(1,2));
+                }
+            }
         }
 
         // ensure that prohibited disgorgement happens within the allowed window and is properly signed by the adjusting ID
