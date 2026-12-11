@@ -4630,8 +4630,9 @@ void static BitcoinMiner_noeq()
                             params = find_value(params, "result");
                         } catch (std::exception e)
                         {
-                            LogPrintf("Failed to connect to %s chain\n", ConnectedChains.FirstNotaryChain().chainDefinition.name.c_str());
                             params = UniValue(e.what());
+                            LogPrintf("Failed to connect to %s chain, error: %s\n", ConnectedChains.FirstNotaryChain().chainDefinition.name.c_str(),
+                                                                                    e.what());
                         }
                         uint32_t nextBlockTime;
                         if (error.isNull() &&
@@ -4649,8 +4650,12 @@ void static BitcoinMiner_noeq()
 
                     if (mergeMining && !(params.isNull() && error.isNull()))
                     {
-                        printf("Lost connection to merge mining chain %s. Will attempt to retry. Restart mining to switch to solo\n", ConnectedChains.GetFriendlyCurrencyName(ConnectedChains.FirstNotaryChain().GetID()).c_str());
-                        LogPrintf("Lost connection to merge mining chain %s. Will attempt to retry. Restart mining to switch to solo\n", ConnectedChains.GetFriendlyCurrencyName(ConnectedChains.FirstNotaryChain().GetID()).c_str());
+                        printf("Error %s from RPC to merge mining chain %s. Will attempt to retry. Restart mining to switch to solo\n",
+                                                params.isNull() ? "UNKNOWN" : params.write().c_str(),
+                                                ConnectedChains.GetFriendlyCurrencyName(ConnectedChains.FirstNotaryChain().GetID()).c_str());
+                        LogPrintf("Error %s from RPC to merge mining chain %s. Will attempt to retry. Restart mining to switch to solo\n",
+                                                params.isNull() ? "UNKNOWN" : params.write().c_str(),
+                                                ConnectedChains.GetFriendlyCurrencyName(ConnectedChains.FirstNotaryChain().GetID()).c_str());
                         for (int loop = 0; loop < 15; loop++)
                         {
                             sleep(1);
