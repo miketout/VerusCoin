@@ -8673,6 +8673,41 @@ bool CPBaaSNotarization::ConfirmOrRejectNotarizations(CWallet *pWallet,
 
         for (auto oneD : disagreements)
         {
+            // an entry is listed in the notarization data while any mined pending finalization of it is unspent in
+            // the chain, but the spends and evidence gathered above leave out whatever a mempool transaction spends.
+            // when nothing of the entry is left to spend, a transaction that closes it is already in the mempool, and
+            // signing here would add a pending finalization that nothing spends
+            if (spendsToClose[oneD].empty())
+            {
+                continue;
+            }
+
+            // whether the entry already has a rejected finalization in a block. the index is read first: an entry
+            // that is still open has nothing under this key, and then no transaction is read
+            auto notarizationBlockIt = mapBlockIndex.find(txes[oneD].second);
+            uint32_t notarizationHeight = notarizationBlockIt == mapBlockIndex.end() ? 1 : notarizationBlockIt->second->GetHeight();
+            bool rejectedInChain = false;
+            std::vector<CAddressIndexDbEntry> finalizedIndex;
+            if (GetAddressIndex(CCrossChainRPCData::GetConditionID(CObjectFinalization::ObjectFinalizationFinalizedKey(), cnd.vtx[oneD].first.hash, cnd.vtx[oneD].first.n),
+                                CScript::P2IDX,
+                                finalizedIndex,
+                                notarizationHeight,
+                                height) &&
+                finalizedIndex.size())
+            {
+                for (auto &oneFinalization : CObjectFinalization::GetFinalizations(cnd.vtx[oneD].first,
+                                                                                CObjectFinalization::ObjectFinalizationFinalizedKey(),
+                                                                                notarizationHeight,
+                                                                                height))
+                {
+                    if (std::get<3>(oneFinalization).IsRejected())
+                    {
+                        rejectedInChain = true;
+                        break;
+                    }
+                }
+            }
+
             CNotaryEvidence mergedEvidence(ASSETCHAINS_CHAINID, cnd.vtx[oneD].first, CNotaryEvidence::STATE_REJECTING);
             CCcontract_info CC;
             CCcontract_info *cp;
@@ -8715,6 +8750,13 @@ bool CPBaaSNotarization::ConfirmOrRejectNotarizations(CWallet *pWallet,
 
             if (confirmationResult == CNotaryEvidence::EStates::STATE_REJECTED)
             {
+                // a second rejection of an entry already rejected in a block is refused. the pending finalization left
+                // on it is spent by the confirmation that invalidates its fork
+                if (rejectedInChain)
+                {
+                    continue;
+                }
+
                 CObjectFinalization rejectOf(CObjectFinalization::FINALIZE_NOTARIZATION, SystemID,
                                             cnd.vtx[oneD].first.hash, cnd.vtx[oneD].first.n, height);
 
@@ -8866,9 +8908,9 @@ bool CPBaaSNotarization::ConfirmOrRejectNotarizations(CWallet *pWallet,
                                 }
                             }
 
-                            if (alreadyRejected)
+                            if (alreadyRejected || rejectedInChain)
                             {
-                                // if we already rejected it, nothing to do
+                                // if we already rejected it, or it is already rejected in a block, nothing to sign
                                 continue;
                             }
                             printf("Rejecting notarization (%s:%u) for %s\n", mergedEvidence.output.hash.GetHex().c_str(), mergedEvidence.output.n, EncodeDestination(oneID).c_str());
