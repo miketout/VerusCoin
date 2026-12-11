@@ -3662,6 +3662,11 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                         // rejection or pending with evidence outputs, or declared evidence inputs that are really
                         // evidence or finalization outputs. A bare rejection (a stale notarization is rejected with
                         // no evidence) or a declared input that is neither costs nothing to make and earns nothing
+
+                        // a finalization that is still pending earns the exemption through a declared input only when that
+                        // input is in a block: every mined notarization carries a pending finalization anyone may spend into
+                        // another, so one that spends an output still in the mempool is ordinary, paying traffic
+                        bool pendingOnly = !of.IsConfirmed() && !of.IsRejected();
                         bool hasEvidenceInputs = false;
                         for (auto oneIn : of.evidenceInputs)
                         {
@@ -3669,6 +3674,7 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                             COptCCParams inP;
                             if (inCoins &&
                                 inCoins->IsAvailable(tx.vin[oneIn].prevout.n) &&
+                                (!pendingOnly || (unsigned int)inCoins->nHeight != MEMPOOL_HEIGHT) &&
                                 inCoins->vout[tx.vin[oneIn].prevout.n].scriptPubKey.IsPayToCryptoCondition(inP) &&
                                 inP.IsValid() &&
                                 (inP.evalCode == EVAL_NOTARY_EVIDENCE || inP.evalCode == EVAL_FINALIZE_NOTARIZATION))

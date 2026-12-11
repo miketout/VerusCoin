@@ -1629,15 +1629,15 @@ bool PrecheckCrossChainExport(const CTransaction &tx, int32_t outNum, CValidatio
             return state.Error("Invalid exporter destination in cross chain export");
         }
 
-        // the output script is byte for byte the one the export builder makes for this key and export. a proof of
-        // this output is read at fixed offsets by the Ethereum contracts, which do not parse scripts
+        // the output script is byte for byte the one the export builder makes for this key and export
+        // the contracts accept exactly one encoding, the builder's
         if (!(tx.vout[outNum].scriptPubKey == MakeMofNCCScript(CConditionObj<CCrossChainExport>(EVAL_CROSSCHAIN_EXPORT, p.vKeys, 1, &ccx))))
         {
             return state.Error("Cross chain export output is not in the export builder's encoding");
         }
 
-        // an export to an Ethereum protocol system pays the export key as a 20 byte key hash, which is where the
-        // contracts read it. a definition export is made with the public key and is exempt
+        // an export to an Ethereum protocol system pays the export key as a 20 byte key hash, the form the export
+        // builder makes for it. a definition export is made with the public key and is exempt
         if (!ccx.IsChainDefinition() &&
             destSystem.IsValid() &&
             destSystem.proofProtocol == destSystem.PROOF_ETHNOTARIZATION &&
