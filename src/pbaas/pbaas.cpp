@@ -8058,7 +8058,7 @@ bool CConnectedChains::ConfigureEthBridge(bool callToCheck)
 
 int CConnectedChains::GetThisChainPort() const
 {
-    int port;
+    int port = 0;
     string host;
     for (auto node : defaultPeerNodes)
     {

@@ -2093,7 +2093,7 @@ bool OpenNetworkConnection(const CAddress& addrConnect, CSemaphoreGrant *grantOu
         if (!pnode)
         {
             string strDest;
-            int port;
+            int port = 0;
 
             if (!pszDest)
                 strDest = addrConnect.ToStringIP();

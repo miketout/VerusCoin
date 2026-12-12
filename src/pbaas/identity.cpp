@@ -2473,7 +2473,7 @@ public:
     CIDPrecheckData() : importOutputsStart(-1), numImportOutputs(-1) {}
 };
 
-static LRUCache<std::tuple<uint256, uint32_t, uint256>, CIDPrecheckData> cachedIDPrecheckData(64);
+static LRUCache<std::tuple<uint256, uint32_t, uint256>, std::shared_ptr<const CIDPrecheckData>> cachedIDPrecheckData(64);
 
 bool VerifyIdentityOutput(const CTransaction &tx, int32_t outNum, const CIdentity &identity, const COptCCParams &p, bool isPBaaS, bool advancedIdentity, CValidationState &state)
 {
@@ -2729,7 +2729,8 @@ bool PrecheckIdentityPrimary(const CTransaction &tx, int32_t outNum, CValidation
 
     CBlockIndex *pKeyIndex = chainActive.ChainIndexAtOrBefore(height - 1);
     std::tuple<uint256, uint32_t, uint256> cacheKey(pKeyIndex ? pKeyIndex->GetBlockHash() : uint256(), height, tx.GetHash());
-    if (height <= 1 || !cachedIDPrecheckData.Get(cacheKey, precheckData))
+    std::shared_ptr<const CIDPrecheckData> pCachedData;
+    if (height <= 1 || !cachedIDPrecheckData.Get(cacheKey, pCachedData) || !pCachedData)
     {
         uint160 lastIdentityID;
         precheckData.idOutputNums.resize(tx.vout.size());
@@ -3023,18 +3024,21 @@ bool PrecheckIdentityPrimary(const CTransaction &tx, int32_t outNum, CValidation
             return state.Error("Invalid primary identity - does not include identity reservation or spend matching identity");
         }
 
+        pCachedData = std::make_shared<const CIDPrecheckData>(std::move(precheckData));
         if (height > 1)
         {
-            cachedIDPrecheckData.Put(cacheKey, precheckData);
+            cachedIDPrecheckData.Put(cacheKey, pCachedData);
         }
     }
 
-    if (precheckData.idOutputNums[outNum].IsNull() ||
-        !precheckData.idOutputFlagsIdentity.count(precheckData.idOutputNums[outNum]))
+    auto checkIt = pCachedData->idOutputNums[outNum].IsNull() ?
+                        pCachedData->idOutputFlagsIdentity.end() :
+                        pCachedData->idOutputFlagsIdentity.find(pCachedData->idOutputNums[outNum]);
+    if (checkIt == pCachedData->idOutputFlagsIdentity.end())
     {
         return state.Error("Invalid cached precheck data for identity output, transaction: " + tx.GetHash().GetHex());
     }
-    else if (std::get<1>(precheckData.idOutputFlagsIdentity[precheckData.idOutputNums[outNum]]) & CIDPrecheckData::FLAGS_AUTHORIZED)
+    else if (std::get<1>(checkIt->second) & CIDPrecheckData::FLAGS_AUTHORIZED)
     {
         return true;
     }
