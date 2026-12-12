@@ -4266,6 +4266,7 @@ bool CReserveTransfer::GetTxOut(const CCurrencyDefinition &sourceSystem,
                                (!nextLegTransfer.IsIdentityExport() || GetSerializeSize(ds, nextLegTransfer) <= MAX_IDENTITYEXPORT_SIZE) &&         // identity size at import height
                                nextSys.IsValidTransferDestinationType(nextLegTransfer.destination.TypeNoFlags()) &&                               // destination type for the next system
                                auxKeysOk &&                                                                                                       // a public key auxiliary destination holds a key
+                               nextLegTransfer.destination.TypeNoFlags() != CTransferDestination::DEST_SH &&                                      // a script hash is not a transfer destination
                                (nextSys.proofProtocol != CCurrencyDefinition::PROOF_ETHNOTARIZATION ||
                                 nextLegTransfer.destination.TypeNoFlags() == CTransferDestination::DEST_ETH ||
                                 (nextLegTransfer.IsCurrencyExport() && nextLegTransfer.destination.TypeNoFlags() == CTransferDestination::DEST_REGISTERCURRENCY))));
@@ -4388,6 +4389,15 @@ bool CReserveTransfer::GetTxOut(const CCurrencyDefinition &sourceSystem,
                 if (dest.which() == COptCCParams::ADDRTYPE_SH)
                 {
                     dest = CIdentityID(ASSETCHAINS_CHAINID);
+                    for (int i = 0; i < destination.AuxDestCount(); i++)
+                    {
+                        CTxDestination oneAux = TransferDestinationToDestination(destination.GetAuxDest(i));
+                        if (oneAux.which() == COptCCParams::ADDRTYPE_ID || oneAux.which() == COptCCParams::ADDRTYPE_PKH)
+                        {
+                            dest = oneAux;
+                            break;
+                        }
+                    }
                 }
                 std::vector<CTxDestination> dests = std::vector<CTxDestination>({dest});
                 CTokenOutput ro = CTokenOutput(reserves);
@@ -4690,6 +4700,22 @@ bool CReserveTransfer::GetTxOut(const CCurrencyDefinition &sourceSystem,
         }
         else
         {
+            // from the second window a token payout addressed to a script hash, which cannot hold one, goes to the
+            // transfer's first identity or key hash auxiliary destination, or to the chain identity when it has none,
+            // so the import that carries it is still built and checked
+            if (payoutOnFailure && dest.which() == COptCCParams::ADDRTYPE_SH)
+            {
+                dest = CIdentityID(ASSETCHAINS_CHAINID);
+                for (int i = 0; i < destination.AuxDestCount(); i++)
+                {
+                    CTxDestination oneAux = TransferDestinationToDestination(destination.GetAuxDest(i));
+                    if (oneAux.which() == COptCCParams::ADDRTYPE_ID || oneAux.which() == COptCCParams::ADDRTYPE_PKH)
+                    {
+                        dest = oneAux;
+                        break;
+                    }
+                }
+            }
             if (dest.which() == COptCCParams::ADDRTYPE_ID ||
                 dest.which() == COptCCParams::ADDRTYPE_PK ||
                 dest.which() == COptCCParams::ADDRTYPE_PKH)

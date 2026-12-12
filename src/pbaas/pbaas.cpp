@@ -6497,6 +6497,11 @@ bool PrecheckReserveTransfer(const CTransaction &tx, int32_t outNum, CValidation
             {
                 int destType = rt.destination.TypeNoFlags();
                 CTxDestination dest = TransferDestinationToDestination(rt.destination);
+
+                // from the second window a script hash is not a transfer destination: an import can pay it native coin
+                // only, and a token payout to it has no output
+                bool scriptHashDestOk = !isAfterSecondCleanupWindowStart;
+
                 if (destType == rt.destination.DEST_ETH)
                 {
                     uint160 ethDest;
@@ -6513,14 +6518,16 @@ bool PrecheckReserveTransfer(const CTransaction &tx, int32_t outNum, CValidation
                         return state.Error("Invalid Ethereum transfer destination");
                     }
                 }
-                else if (dest.which() != COptCCParams::ADDRTYPE_ID && dest.which() != COptCCParams::ADDRTYPE_PKH && dest.which() != COptCCParams::ADDRTYPE_SH)
+                else if (dest.which() != COptCCParams::ADDRTYPE_ID &&
+                         dest.which() != COptCCParams::ADDRTYPE_PKH &&
+                         !(scriptHashDestOk && dest.which() == COptCCParams::ADDRTYPE_SH))
                 {
                     if (rt.destination.TypeNoFlags() != rt.destination.DEST_RAW)
                     {
                         return state.Error("Invalid transfer destination");
                     }
                     dest = GetCompatibleAuxDestination(rt.destination, (CCurrencyDefinition::EProofProtocol)systemDest.proofProtocol);
-                    if (dest.which() != COptCCParams::ADDRTYPE_ID && dest.which() != COptCCParams::ADDRTYPE_PKH && dest.which() != COptCCParams::ADDRTYPE_SH)
+                    if (dest.which() != COptCCParams::ADDRTYPE_ID && dest.which() != COptCCParams::ADDRTYPE_PKH && !(scriptHashDestOk && dest.which() == COptCCParams::ADDRTYPE_SH))
                     {
                         return state.Error("Transfer destination requires fallback destination compatible with Verus or Ethereum address formats");
                     }
@@ -9501,6 +9508,25 @@ bool CConnectedChains::CreateLatestImports(const CCurrencyDefinition &sourceSyst
                 IsAfterSecondBridgeCleanupWindowStarts(chainActive.ChainTimeAtOrBefore(nextHeight - 1)))
         {
             nextHeight = nHeight;
+        }
+
+        // a next leg to an Ethereum-protocol gateway is priced at that gateway's confirmed gas price, which the output
+        // builder reads as of its height when the chain is past it and as of the tip otherwise, while the checks build at
+        // the connecting height: an export that carries such a leg is imported at the tip, so both read the same root
+        if (nextHeight != nHeight)
+        {
+            for (auto &oneTransfer : exportTransfers)
+            {
+                if (oneTransfer.HasNextLeg())
+                {
+                    CCurrencyDefinition legSys = ConnectedChains.GetCachedCurrency(oneTransfer.destination.gatewayID);
+                    if (legSys.IsValid() && legSys.IsGateway() && legSys.proofProtocol == CCurrencyDefinition::PROOF_ETHNOTARIZATION)
+                    {
+                        nextHeight = nHeight;
+                        break;
+                    }
+                }
+            }
         }
 
         if (ccx.IsPostlaunch() || lastNotarization.IsLaunchComplete())
