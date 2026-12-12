@@ -12473,6 +12473,7 @@ UniValue sendcurrency(const UniValue& params, bool fHelp)
 
                         // determine required fees
                         CAmount requiredFees;
+                        CAmount nextLegFeeInGatewayCur = 0;
                         if (feeConversionPrices.valueMap.count(feeCurrencyID))
                         {
                             reversePriceInFeeCur = feeConversionPrices.valueMap[feeCurrencyID];
@@ -12503,6 +12504,9 @@ UniValue sendcurrency(const UniValue& params, bool fHelp)
                             {
                                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Fee calculation overflow 1");
                             }
+
+                            nextLegFeeInGatewayCur = adjustedFees;
+
                             // get source price for export and dest price for import to ensure we have enough fee currency
                             requiredFees =
                                 CCurrencyState::ReserveToNativeRaw(adjustedFees, reversePriceInFeeCur);
@@ -12519,6 +12523,9 @@ UniValue sendcurrency(const UniValue& params, bool fHelp)
                             {
                                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Fee calculation overflow 3");
                             }
+
+                            nextLegFeeInGatewayCur = adjustedFees;
+
                             requiredFees = CCurrencyState::ReserveToNativeRaw(adjustedFees, reversePriceInFeeCur);
                             if (requiredFees < 0)
                             {
@@ -12532,6 +12539,9 @@ UniValue sendcurrency(const UniValue& params, bool fHelp)
                             {
                                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Fee calculation overflow 5");
                             }
+
+                            nextLegFeeInGatewayCur = adjustedFees;
+
                             requiredFees = CCurrencyState::ReserveToNativeRaw(adjustedFees, reversePriceInFeeCur);
                             if (requiredFees < 0)
                             {
@@ -12593,6 +12603,16 @@ UniValue sendcurrency(const UniValue& params, bool fHelp)
                                 (!currencyMap.count(feeCurrencyID) && feeCurrencyID != convertToCurrencyID))
                             {
                                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Local converter cannot convert " + feeCurrencyDef.name + " to " + destSystemDef.name + ".");
+                            }
+
+                            // the next-leg fee is bought from the converter's reserve of the gateway currency when the transfer is
+                            // imported, at the price the whole import clears at. sized at the last price plus the buffer above, it
+                            // falls short once it is a large part of that reserve, and the transfer is then paid out on this chain
+                            if (feeCurrencyID != dest.gatewayID &&
+                                !cnd.vtx[cnd.lastConfirmed].second.currencyState.IsPrelaunch() &&
+                                nextLegFeeInGatewayCur > cnd.vtx[cnd.lastConfirmed].second.currencyState.reserves[currencyMap[dest.gatewayID]] / 10)
+                            {
+                                throw JSONRPCError(RPC_INVALID_PARAMETER, "The converter's reserve of " + destSystemDef.name + " is too small to convert this transfer's fee. Pay the fee in " + destSystemDef.name + " with \"feecurrency\".");
                             }
 
                             dest.fees = requiredFees;

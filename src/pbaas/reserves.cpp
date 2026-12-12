@@ -3781,6 +3781,39 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                                                     }
                                                 }
                                             };
+
+                                            // an output of another transaction, read in place from the mempool or, unspent, from the view or
+                                            // the chain's UTXO set, never the block store. mempool admission builds this descriptor on a view
+                                            // that holds this transaction's inputs only, so the view alone finds no other transaction
+                                            auto standingOut = [&view](const uint256 &txid, int32_t n, CTxOut &outRet) -> bool
+                                            {
+                                                {
+                                                    LOCK(mempool.cs);
+                                                    auto poolIt = mempool.mapTx.find(txid);
+                                                    if (poolIt != mempool.mapTx.end())
+                                                    {
+                                                        const CTransaction &poolTx = poolIt->GetTx();
+                                                        if (n < 0 || n >= poolTx.vout.size())
+                                                        {
+                                                            return false;
+                                                        }
+                                                        outRet = poolTx.vout[n];
+                                                        return true;
+                                                    }
+                                                }
+                                                const CCoins *coins = view.AccessCoins(txid);
+                                                if (!coins)
+                                                {
+                                                    coins = pcoinsTip->AccessCoins(txid);
+                                                }
+                                                if (coins && n >= 0 && coins->IsAvailable(n))
+                                                {
+                                                    outRet = coins->vout[n];
+                                                    return true;
+                                                }
+                                                return false;
+                                            };
+
                                             std::vector<std::pair<CInputDescriptor, uint32_t>> standingPendings;
                                             ConnectedChains.GetUnspentByIndex(pendingKey, standingPendings, false);
                                             for (auto &onePending : standingPendings)
@@ -3798,25 +3831,24 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                                                 {
                                                     continue;
                                                 }
-                                                const CCoins *priorCoins = view.AccessCoins(priorOut.hash);
                                                 std::set<int32_t> priorEvidenceOuts(priorOF.evidenceOutputs.begin(), priorOF.evidenceOutputs.end());
                                                 for (auto oneEvidenceOut : priorEvidenceOuts)
                                                 {
-                                                    if (priorCoins && oneEvidenceOut >= 0 && priorCoins->IsAvailable(oneEvidenceOut))
+                                                    CTxOut priorEvidenceOut;
+                                                    if (standingOut(priorOut.hash, oneEvidenceOut, priorEvidenceOut))
                                                     {
-                                                        eraseSigners(priorOut.hash, priorCoins->vout[oneEvidenceOut]);
+                                                        eraseSigners(priorOut.hash, priorEvidenceOut);
                                                     }
                                                 }
                                             }
                                             // a pending on the notarization's own transaction references its output with a null hash and is
                                             // indexed under that form, so it is read from the notarization transaction already in hand
-                                            const CCoins *notarizationCoins = view.AccessCoins(of.output.hash);
-                                            for (int ownOut = 0; notarizationCoins && ownOut < notarizationTx.vout.size(); ownOut++)
+                                            for (int ownOut = 0; ownOut < notarizationTx.vout.size(); ownOut++)
                                             {
                                                 COptCCParams ownP;
                                                 CObjectFinalization ownOF;
-                                                if (notarizationCoins->IsAvailable(ownOut) &&
-                                                    !spentByThisTx.count(CUTXORef(of.output.hash, ownOut)) &&
+                                                CTxOut ownStanding;
+                                                if (!spentByThisTx.count(CUTXORef(of.output.hash, ownOut)) &&
                                                     notarizationTx.vout[ownOut].scriptPubKey.IsPayToCryptoCondition(ownP) &&
                                                     ownP.IsValid() &&
                                                     ownP.evalCode == EVAL_FINALIZE_NOTARIZATION &&
@@ -3824,7 +3856,8 @@ CReserveTransactionDescriptor::CReserveTransactionDescriptor(const CTransaction 
                                                     (ownOF = CObjectFinalization(ownP.vData[0])).IsValid() &&
                                                     ownOF.IsPending() &&
                                                     ownOF.output.hash.IsNull() &&
-                                                    ownOF.output.n == of.output.n)
+                                                    ownOF.output.n == of.output.n &&
+                                                    standingOut(of.output.hash, ownOut, ownStanding))
                                                 {
                                                     for (auto oneEvidenceOut : std::set<int32_t>(ownOF.evidenceOutputs.begin(), ownOF.evidenceOutputs.end()))
                                                     {
