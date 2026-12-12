@@ -6866,7 +6866,6 @@ CAmount GetNecessaryAmountForConversion(const CCurrencyDefinition &destSystem,
     rt.reserveValues.valueMap[sourceID] = cbState.ReserveToNativeRaw(destAmount, reversePrices.valueMap[sourceID]);
 
     std::vector<CReserveTransfer> exportObjects({rt});
-    CAmount errorCorrection = 0;
     CAmount lastError = INT64_MAX;
     CAmount nextError = 0;
 
@@ -6876,6 +6875,18 @@ CAmount GetNecessaryAmountForConversion(const CCurrencyDefinition &destSystem,
         state.Error("Price too high");
         return 0;
     }
+
+    // a reserve pays out less than it holds at any input, and the first estimate must be an amount
+    if ((cbState.GetID() != destID && destAmount >= cbState.reserves[curMap[destID]]) ||
+        exportObjects.back().reserveValues.valueMap[sourceID] < 0)
+    {
+        state.Error("Amount is not available from this converter");
+        return 0;
+    }
+
+    // each pass closes the shortfall by the share of the destination reserve that is left after the
+    // conversion, so 500 passes reach any amount up to about 95% of a reserve
+    int searchPasses = 0;
 
     do
     {
@@ -6963,6 +6974,13 @@ CAmount GetNecessaryAmountForConversion(const CCurrencyDefinition &destSystem,
         if (nextError > 0)
         {
             nextError = newState.ReserveToNativeRaw(nextError, reversePrices.valueMap[sourceID]);
+            if (nextError < 0 ||
+                nextError >= INT64_MAX - startingInput ||
+                ++searchPasses > 500)
+            {
+                state.Error("Amount is not available from this converter");
+                return 0;
+            }
             if (!nextError || nextError == lastError)
             {
                 nextError++;
