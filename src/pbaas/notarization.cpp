@@ -2643,7 +2643,9 @@ bool CChainNotarizationData::CorrelatedFinalizationSpends(const std::vector<std:
             }
             else
             {
-                extraSpends.insert(extraSpends.end(), associatedSpends.begin(), associatedSpends.end());
+                // a new confirmed finalization must spend every unspent confirmed one, so these go ahead of the pending strays,
+                // which the sweep bounds per transaction
+                extraSpends.insert(extraSpends.begin(), associatedSpends.begin(), associatedSpends.end());
             }
         }
 
